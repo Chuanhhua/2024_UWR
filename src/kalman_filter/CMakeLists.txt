@@ -48,7 +48,7 @@ endif()
 
 # Planar EKF for the zig-zag-with-yaw experiment. Plain C++/Eigen, no ROS,
 # so it can be unit tested on its own.
-add_library(ekf_planar STATIC src/ekf_planar/ekf_planar.cpp)
+add_library(ekf_planar STATIC src/ekf_planar/ekf_planar.cpp src/imu_processing.cpp)
 target_include_directories(ekf_planar PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
@@ -165,6 +165,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_ekf_planar test/test_ekf_planar.cpp)
   target_link_libraries(test_ekf_planar ekf_planar)
+  ament_add_gtest(test_imu_processing test/test_imu_processing.cpp)
+  target_link_libraries(test_imu_processing ekf_planar)
 endif()
 
 # Mark this package as an ament package
