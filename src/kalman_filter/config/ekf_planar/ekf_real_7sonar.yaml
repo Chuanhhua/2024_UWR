@@ -6,10 +6,14 @@
 /**:
   ros__parameters:
     # ---- inputs ----
-    imu_topic: /imu/data             # IMU (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity. TODO: the Xsens driver's topic
-    range_topics: [/sonar/sonar_front/range, /sonar/sonar_back/range,      # one sensor_msgs/Range topic per sonar, in EKF order. TODO: the real sonar driver's topics
-                   /sonar/sonar_front_left/range, /sonar/sonar_front_right/range,
-                   /sonar/sonar_back_left/range, /sonar/sonar_back_right/range]
+    imu_topic: /imu/data  # IMU (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity. TODO: the Xsens driver's topic
+    # one sensor_msgs/Range topic per sonar, in EKF order. TODO: the real sonar driver's topics
+    range_topics: [/sonar/sonar_front/range, 
+                    /sonar/sonar_back/range,    
+                    /sonar/sonar_front_left/range, 
+                    /sonar/sonar_front_right/range,
+                    /sonar/sonar_back_left/range, 
+                    /sonar/sonar_back_right/range]
     tilt_compensate: true            # use the IMU orientation to level the accelerometer (needs orientation in the Imu msg)
     max_imu_gap: 0.5                 # IMU gap that resets the prediction instead of integrating across it [s]
 
@@ -40,13 +44,23 @@
     gate_chi2: 6.63                  # reject a sonar reading whose innovation^2 / S exceeds this (6.63 = 99%)
     gate_reset_count: 20             # after this many rejections in a row that agree with each other, trust the next reading anyway (0 = never). TODO: a steady wrong-wall echo still agrees with itself; consider 0 if that happens
     gate_reset_spread: 0.2           # [m] most the rejected readings' innovations may spread (max - min) and still count as agreeing (0 = no check)
+    reset_pos_sigma: 0.5             # on such a recovery, extra position std added to x and y [m]
+    reset_psi_sigma: 0.087           # on such a recovery, extra heading std added [rad] (0.087 = 5 deg)
+    reset_vel_sigma: 0.1             # on such a recovery, extra velocity std added to vx and vy [m/s]
 
     # ---- start pose (pool frame) ---- TODO: where the robot is placed at the start of the run
     init_x: 1.0                      # across the pool, from the left wall [m]
     init_y: 8.0                      # along the pool, from the bottom wall [m]
     init_psi: 0.7853981633974483     # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
-    init_pos_sigma: 0.1              # how sure you are of that start position, std [m]
-    init_psi_sigma: 0.05             # how sure you are of that start heading, std [rad]
+    # start uncertainty, as stds: each is squared onto the diagonal of the starting covariance P
+    # (px, py, psi, vx, vy, gyro bias); off-diagonals start at 0. ~/reset restores the same P.
+    init_x_sigma: 0.1                # how sure you are of init_x (across the pool), std [m]
+    init_y_sigma: 0.1                # how sure you are of init_y (along the pool), std [m]
+    init_psi_sigma: 0.05             # how sure you are of init_psi, std [rad]
+    init_vel_sigma: 0.02             # start velocity uncertainty, std [m/s] (the robot starts at rest)
+    init_bias_sigma: 0.01            # start gyro bias uncertainty, std [rad/s] (only if the bias is not measured)
+    measure_gyro_bias: true          # at start and after ~/reset, keep the robot still while the gyro bias is measured
+    gyro_bias_duration: 2.0          # how long that takes [s]; the start pose is held meanwhile
 
     # ---- output ----
     frame_id: world                  # frame of the published pose: the pool frame, called "world" as in the sim

@@ -60,7 +60,7 @@ def generate_launch_description():
                 "prefix": "ekf_sim",
                 "topics": [
                     "/ekf_planar/odom",
-                    "/ekf_planar/sonar_diag",
+                    "/ekf_planar/sonar_diagnostics",
                     "/pose_topic_gt",
                     "/imu/data",
                     "/tf",

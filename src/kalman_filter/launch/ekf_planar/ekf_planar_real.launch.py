@@ -4,7 +4,7 @@ noise, start pose, TF) comes from kalman_filter/config/ekf_planar/ekf_real_7sona
   ros2 launch kalman_filter ekf_planar_real.launch.py
 
 Start the sonar and IMU drivers separately. The EKF
-publishes /ekf_planar/odom, /ekf_planar/sonar_diag and TF world -> base_link.
+publishes /ekf_planar/odom, /ekf_planar/sonar_diagnostics and TF world -> base_link.
 
 Every launch is recorded: bag_recorder records the EKF output,
 IMU, sonars and TF from launch into kf_runs/ekf_real_<date>/. Ctrl+C closes
@@ -44,7 +44,7 @@ def generate_launch_description():
                 "prefix": "ekf_real",
                 "topics": [
                     "/ekf_planar/odom",
-                    "/ekf_planar/sonar_diag",
+                    "/ekf_planar/sonar_diagnostics",
                     "/imu/data",
                     "/tf",
                     "/tf_static",

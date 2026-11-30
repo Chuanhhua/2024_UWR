@@ -6,14 +6,20 @@
 //   sonar_topic (sonar_msgs/ThreeSonarDepth)   one range update per configured sonar
 //
 // Outputs
-//   ~/odom        (nav_msgs/Odometry)          pose + velocity in `frame_id`
-//   ~/sonar_diag  (std_msgs/Float64MultiArray) one message per sonar update, for tuning:
-//                 [sonar, range, predicted, innovation, S, innovation^2/S, used]
-//                 (predicted, innovation and S are from before the update)
-//   TF frame_id -> child_frame_id              (if publish_tf)
+//   ~/odom               (nav_msgs/Odometry)          pose + velocity in `frame_id`
+//   ~/sonar_diagnostics  (std_msgs/Float64MultiArray) one message per sonar update, for tuning:
+//                        [sonar, range, predicted, innovation, S, innovation^2/S, used]
+//                        (predicted, innovation and S are from before the update)
+//   TF frame_id -> child_frame_id                     (if publish_tf)
 //
 // Services
 //   ~/reset       (std_srvs/Trigger)           back to the start pose (init_*), as at launch
+//
+// Gyro bias (measure_gyro_bias)
+//   After launch and after ~/reset the robot must sit still for
+//   gyro_bias_duration seconds: the node holds (and publishes) the start pose,
+//   ignores the sonars, and averages gyro z. The mean is the starting gyro
+//   bias. If the gyro was not still, it falls back to bias 0 / init_bias_sigma.
 //
 // Frames
 //   The EKF works in the pool frame (origin at the left wall / near end corner,
@@ -43,22 +49,25 @@
 #include <tf2_ros/transform_broadcaster.h>
 
 #include "ekf_planar/ekf_planar.h"
+#include "imu_processing.h"
 
 namespace
 {
   using SonarResult = EkfPlanar::SonarResult;
 
-  // distance [mm] and confidence of field 1, 2 or 3 of a ThreeSonarDepth
-  std::pair<double, double> sonar_field(const sonar_msgs::msg::ThreeSonarDepth &m, int field)
+  // Returns the distance [mm] and confidence of field 1, 2 or 3 of a ThreeSonarDepth message.
+  //   msg:   the ThreeSonarDepth message
+  //   field: which of its three sonars to read, 1, 2 or 3
+  std::pair<double, double> sonar_field(const sonar_msgs::msg::ThreeSonarDepth &msg, int field)
   {
     switch (field)
     {
     case 1:
-      return {m.distance_1, m.confidence_1};
+      return {msg.distance_1, msg.confidence_1};
     case 2:
-      return {m.distance_2, m.confidence_2};
+      return {msg.distance_2, msg.confidence_2};
     case 3:
-      return {m.distance_3, m.confidence_3};
+      return {msg.distance_3, msg.confidence_3};
     }
     throw std::invalid_argument("sonar field must be 1, 2 or 3");
   }
@@ -67,21 +76,32 @@ namespace
 class EkfPlanarNode : public rclcpp::Node
 {
 public:
+  // Reads the parameters, sets the start state, and creates the subscriptions, publishers, ~/reset service and stats timer.
   EkfPlanarNode() : Node("ekf_planar"), ekf_(load_params())
   {
     // ----- initial state (pool frame) -----
     EkfPlanar::State x0;
     x0 << declare_parameter("init_x", 7.5), declare_parameter("init_y", 12.5),
         declare_parameter("init_psi", M_PI / 2), 0.0, 0.0, 0.0;
-    const double sp = declare_parameter("init_pos_sigma", 0.1);
+    // Start uncertainty, as stds: each is squared onto the diagonal of the
+    // starting covariance P0 (off-diagonals start at 0).
+    const double sx = declare_parameter("init_x_sigma", 0.1);
+    const double sy = declare_parameter("init_y_sigma", 0.1);
     const double sh = declare_parameter("init_psi_sigma", 0.05);
     const double sv = declare_parameter("init_vel_sigma", 0.02);
     const double sb = declare_parameter("init_bias_sigma", 0.01);
     EkfPlanar::Cov P0 = EkfPlanar::Cov::Zero();
-    P0.diagonal() << sp * sp, sp * sp, sh * sh, sv * sv, sv * sv, sb * sb;
+    P0.diagonal() << sx * sx, sy * sy, sh * sh, sv * sv, sv * sv, sb * sb; // px, py, psi, vx, vy, bg
     ekf_.init(x0, P0);
     x0_ = x0; // kept for ~/reset
     P0_ = P0;
+
+    // Gyro bias measured at the start (and after ~/reset): the robot sits still
+    // for gyro_bias_duration seconds while the filter holds the start pose; the
+    // mean gyro z is then the starting bias, and its std error the bias std.
+    measure_bias_ = declare_parameter("measure_gyro_bias", false);
+    bias_est_ = GyroBiasEstimator(declare_parameter("gyro_bias_duration", 2.0), ekf_.params().gyro_sigma);
+    measuring_bias_ = measure_bias_;
 
     // ----- output -----
     frame_id_ = declare_parameter("frame_id", std::string("world"));
@@ -98,16 +118,16 @@ public:
     max_imu_gap_ = declare_parameter("max_imu_gap", 0.5);
 
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("~/odom", 10);
-    diag_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("~/sonar_diag", 10);
+    sonar_diagnostics_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("~/sonar_diagnostics", 10);
     if (publish_tf_)
     {
-      tf_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+      tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     }
 
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
         declare_parameter("imu_topic", std::string("/imu/data")), rclcpp::SensorDataQoS(),
-        [this](const sensor_msgs::msg::Imu &m)
-        { on_imu(m); });
+        [this](const sensor_msgs::msg::Imu &msg)
+        { imu_callback(msg); });
     // Sonar input: one sensor_msgs/Range topic per sonar if range_topics is
     // set, otherwise the three fields of a ThreeSonarDepth.
     const auto range_topics = declare_parameter("range_topics", std::vector<std::string>{});
@@ -118,12 +138,12 @@ public:
       {
         throw std::invalid_argument("range_topics needs one topic per sonar");
       }
-      for (size_t i = 0; i < range_topics.size(); ++i)
+      for (size_t sonar_index = 0; sonar_index < range_topics.size(); ++sonar_index)
       {
         range_subs_.push_back(create_subscription<sensor_msgs::msg::Range>(
-            range_topics[i], rclcpp::SensorDataQoS(),
-            [this, i](const sensor_msgs::msg::Range &m)
-            { on_range(i, m); }));
+            range_topics[sonar_index], rclcpp::SensorDataQoS(),
+            [this, sonar_index](const sensor_msgs::msg::Range &msg)
+            { sonar_callback(sonar_index, msg); }));
       }
     }
     else
@@ -133,23 +153,25 @@ public:
         throw std::invalid_argument("sonar_fields needs one entry per sonar");
       }
       sonar_sub_ = create_subscription<sonar_msgs::msg::ThreeSonarDepth>(
-          sonar_topic, 10, [this](const sonar_msgs::msg::ThreeSonarDepth &m)
-          { on_sonar(m); });
+          sonar_topic, 10, [this](const sonar_msgs::msg::ThreeSonarDepth &msg)
+          { ThreeSonarDepth_callback(msg); });
     }
 
     // ~/reset (std_srvs/Trigger): back to the start pose and uncertainty, as at
     // launch, e.g. to start a new run without restarting the node
     reset_srv_ = create_service<std_srvs::srv::Trigger>(
         "~/reset", [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
-                          std::shared_ptr<std_srvs::srv::Trigger::Response> res)
+                          std::shared_ptr<std_srvs::srv::Trigger::Response> response)
         {
                 ekf_.init(x0_, P0_);
                 have_imu_ = false;  // the next IMU sample starts the prediction afresh
+                measuring_bias_ = measure_bias_;  // and measures the gyro bias again first
+                bias_est_.reset();
                 counts_.fill(0);
                 low_confidence_ = 0;
                 no_echo_ = 0;
-                res->success = true;
-                res->message = "EKF reset to its start pose";
+                response->success = true;
+                response->message = "EKF reset to its start pose";
                 RCLCPP_INFO(get_logger(), "reset to pool (%.2f, %.2f), heading %.1f deg",
                             x0_(EkfPlanar::PX), x0_(EkfPlanar::PY), x0_(EkfPlanar::PSI) * 180 / M_PI); });
 
@@ -163,11 +185,10 @@ public:
   }
 
 private:
-  // Reads the filter parameters. Called from the initialiser list, before
-  // anything else in the constructor.
+  // Reads the filter parameters (sonar layout, pool, noise, gating), called from the initialiser list before anything else.
   EkfPlanar::Params load_params()
   {
-    EkfPlanar::Params p;
+    EkfPlanar::Params params;
 
     // Sonars, one entry per EKF sonar. Defaults: the sim's surge (forward)
     // and sway (left) sonars, both at the body origin in the plane.
@@ -177,59 +198,102 @@ private:
     // which ThreeSonarDepth field (1, 2, 3) each sonar reads from; only used
     // without range_topics, but its length must still match when given
     const auto fields = declare_parameter("sonar_fields", std::vector<int64_t>{1, 2});
-    const size_t n = ox.size();
-    if (oy.size() != n || alpha.size() != n)
+    const size_t num_sonars = ox.size();
+    if (oy.size() != num_sonars || alpha.size() != num_sonars)
     {
       throw std::invalid_argument("sonar_ox, sonar_oy and sonar_alpha must have the same length");
     }
-    for (size_t i = 0; i < n; ++i)
+    for (size_t sonar_index = 0; sonar_index < num_sonars; ++sonar_index)
     {
-      p.sonars.push_back({ox[i], oy[i], alpha[i]});
+      params.sonars.push_back({ox[sonar_index], oy[sonar_index], alpha[sonar_index]});
     }
-    for (const int64_t f : fields)
+    for (const int64_t field : fields)
     {
-      if (f < 1 || f > 3)
+      if (field < 1 || field > 3)
       {
         throw std::invalid_argument("sonar_fields entries must be 1, 2 or 3");
       }
-      sonar_fields_.push_back(static_cast<int>(f));
+      sonar_fields_.push_back(static_cast<int>(field));
     }
 
     // Rectangular pool: width along x, length along y. Defaults are the real
     // (and simulated) 15 x 25 m pool; only override for a different pool.
-    const double W = declare_parameter("pool_width", 15.0);
-    const double L = declare_parameter("pool_length", 25.0);
-    p.walls = {{1, 0, 0}, {-1, 0, -W}, {0, 1, 0}, {0, -1, -L}};
+    const double pool_width = declare_parameter("pool_width", 15.0);
+    const double pool_length = declare_parameter("pool_length", 25.0);
+    params.walls = {{1, 0, 0}, {-1, 0, -pool_width}, {0, 1, 0}, {0, -1, -pool_length}};
 
-    p.beam_half_angle = declare_parameter("beam_half_angle", p.beam_half_angle);
-    p.max_incidence = declare_parameter("max_incidence", p.max_incidence);
-    p.min_range = declare_parameter("min_range", p.min_range);
-    p.max_range = declare_parameter("max_range", p.max_range);
-    p.sonar_sigma = declare_parameter("sonar_sigma", p.sonar_sigma);
-    p.gate_chi2 = declare_parameter("gate_chi2", p.gate_chi2);
-    p.gate_reset_count = static_cast<int>(declare_parameter("gate_reset_count", int64_t{p.gate_reset_count}));
-    p.gate_reset_spread = declare_parameter("gate_reset_spread", p.gate_reset_spread);
-    p.reset_pos_sigma = declare_parameter("reset_pos_sigma", p.reset_pos_sigma);
-    p.reset_psi_sigma = declare_parameter("reset_psi_sigma", p.reset_psi_sigma);
-    p.reset_vel_sigma = declare_parameter("reset_vel_sigma", p.reset_vel_sigma);
-    p.accel_sigma = declare_parameter("accel_sigma", p.accel_sigma);
-    p.gyro_sigma = declare_parameter("gyro_sigma", p.gyro_sigma);
-    p.gyro_bias_walk = declare_parameter("gyro_bias_walk", p.gyro_bias_walk);
-    p.sideslip_sigma = declare_parameter("sideslip_sigma", p.sideslip_sigma);
-    return p;
+    params.beam_half_angle = declare_parameter("beam_half_angle", params.beam_half_angle);
+    params.max_incidence = declare_parameter("max_incidence", params.max_incidence);
+    params.min_range = declare_parameter("min_range", params.min_range);
+    params.max_range = declare_parameter("max_range", params.max_range);
+    params.sonar_sigma = declare_parameter("sonar_sigma", params.sonar_sigma);
+    params.gate_chi2 = declare_parameter("gate_chi2", params.gate_chi2);
+    params.gate_reset_count = static_cast<int>(declare_parameter("gate_reset_count", int64_t{params.gate_reset_count}));
+    params.gate_reset_spread = declare_parameter("gate_reset_spread", params.gate_reset_spread);
+    params.reset_pos_sigma = declare_parameter("reset_pos_sigma", params.reset_pos_sigma);
+    params.reset_psi_sigma = declare_parameter("reset_psi_sigma", params.reset_psi_sigma);
+    params.reset_vel_sigma = declare_parameter("reset_vel_sigma", params.reset_vel_sigma);
+    params.accel_sigma = declare_parameter("accel_sigma", params.accel_sigma);
+    params.gyro_sigma = declare_parameter("gyro_sigma", params.gyro_sigma);
+    params.gyro_bias_walk = declare_parameter("gyro_bias_walk", params.gyro_bias_walk);
+    params.sideslip_sigma = declare_parameter("sideslip_sigma", params.sideslip_sigma);
+    return params;
   }
 
-  void on_imu(const sensor_msgs::msg::Imu &m)
+  // Adds one gyro sample to the bias measurement and, once the window is over, writes the measured bias into the filter.
+  //   stamp:  time of the IMU sample
+  //   gyro_z: measured yaw rate [rad/s]
+  void measure_gyro_bias(const rclcpp::Time &stamp, double gyro_z)
   {
-    const rclcpp::Time t(m.header.stamp);
+    if (bias_est_.empty())
+    {
+      RCLCPP_INFO(get_logger(), "measuring the gyro bias: keep the robot still for %.1f s", bias_est_.duration());
+    }
+    if (!bias_est_.add(stamp.seconds(), gyro_z))
+    {
+      return;
+    }
+    measuring_bias_ = false;
+    const GyroBiasEstimator::Result result = bias_est_.result();
+    bias_est_.reset();
+
+    if (!result.ok)
+    {
+      RCLCPP_WARN(get_logger(), "gyro bias not measured (%d samples, std %.4f rad/s: robot not still?): "
+                                "starting from bias 0 and init_bias_sigma",
+                  result.samples, result.std);
+      return;
+    }
+    EkfPlanar::State x = ekf_.state();
+    EkfPlanar::Cov P = ekf_.cov();
+    x(EkfPlanar::BG) = result.bias;
+    P.row(EkfPlanar::BG).setZero();
+    P.col(EkfPlanar::BG).setZero();
+    P(EkfPlanar::BG, EkfPlanar::BG) = result.sigma * result.sigma;
+    ekf_.init(x, P);
+    RCLCPP_INFO(get_logger(), "gyro bias %.4f deg/s (std %.4f) from %d samples", result.bias * 180 / M_PI,
+                result.sigma * 180 / M_PI, result.samples);
+  }
+
+  // IMU topic callback: measures the gyro bias first if asked, then predicts with the levelled acceleration and yaw rate and publishes.
+  //   msg: the IMU sample (gyro z, accelerometer, and orientation for the tilt compensation)
+  void imu_callback(const sensor_msgs::msg::Imu &msg)
+  {
+    const rclcpp::Time stamp(msg.header.stamp);
+    if (measuring_bias_)
+    {
+      measure_gyro_bias(stamp, msg.angular_velocity.z); // hold the start pose (no predict, sonar ignored) meanwhile
+      publish(stamp);
+      return;
+    }
     if (!have_imu_)
     {
       have_imu_ = true;
-      last_imu_ = t;
+      last_imu_ = stamp;
       return;
     }
-    const double dt = (t - last_imu_).seconds();
-    last_imu_ = t;
+    const double dt = (stamp - last_imu_).seconds();
+    last_imu_ = stamp;
     if (dt <= 0.0 || dt > max_imu_gap_)
     {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "skipping IMU sample, dt = %.3f s", dt);
@@ -239,131 +303,141 @@ private:
     // The accelerometer measures specific force (gravity included). Undo
     // roll and pitch so gravity lands on z only, leaving planar acceleration
     // in a level frame that turns with the robot.
-    tf2::Vector3 f(m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z);
-    if (tilt_compensate_ && m.orientation_covariance[0] >= 0.0)
+    tf2::Vector3 accel(msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z);
+    if (tilt_compensate_ && msg.orientation_covariance[0] >= 0.0)
     { // -1 = no orientation
-      const tf2::Quaternion q(m.orientation.x, m.orientation.y, m.orientation.z, m.orientation.w);
+      const tf2::Quaternion orientation(msg.orientation.x, msg.orientation.y, msg.orientation.z, msg.orientation.w);
       double roll, pitch, yaw;
-      tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
+      tf2::Matrix3x3(orientation).getRPY(roll, pitch, yaw);
       tf2::Matrix3x3 level;
       level.setRPY(roll, pitch, 0.0);
-      f = level * f;
+      accel = level * accel;
     }
 
-    ekf_.predict(Eigen::Vector2d(f.x(), f.y()), m.angular_velocity.z, dt);
+    ekf_.predict(Eigen::Vector2d(accel.x(), accel.y()), msg.angular_velocity.z, dt);
     ekf_.update_no_sideslip();
-    publish(t);
+    publish(stamp);
   }
 
-  // ThreeSonarDepth: distances in mm, with a confidence per sonar
-  void on_sonar(const sonar_msgs::msg::ThreeSonarDepth &m)
+  // ThreeSonarDepth topic callback: applies each configured field's distance (mm) unless its confidence is below min_confidence.
+  //   msg: distances [mm] and confidences of up to three sonars; sonar_fields says which field feeds which EKF sonar
+  void ThreeSonarDepth_callback(const sonar_msgs::msg::ThreeSonarDepth &msg)
   {
-    for (size_t i = 0; i < sonar_fields_.size(); ++i)
+    for (size_t sonar_index = 0; sonar_index < sonar_fields_.size(); ++sonar_index)
     {
-      const auto [mm, conf] = sonar_field(m, sonar_fields_[i]);
+      const auto [mm, conf] = sonar_field(msg, sonar_fields_[sonar_index]);
       if (conf < min_confidence_ || mm <= 0.0)
       {
         ++low_confidence_;
         continue;
       }
-      apply_sonar(i, mm / 1000.0);
+      update_from_sonar(sonar_index, mm / 1000.0);
     }
   }
 
-  // Range: metres; +inf (or anything non-finite) means no echo
-  void on_range(size_t i, const sensor_msgs::msg::Range &m)
+  // Range topic callback for one sonar: applies the range in metres, or counts it as no echo if it is +inf (or otherwise non-finite).
+  //   sonar_index: which EKF sonar the topic belongs to (its position in range_topics)
+  //   msg:         the range reading [m]
+  void sonar_callback(size_t sonar_index, const sensor_msgs::msg::Range &msg)
   {
-    if (!std::isfinite(m.range))
+    if (!std::isfinite(msg.range))
     {
       ++no_echo_;
       return;
     }
-    apply_sonar(i, m.range);
+    update_from_sonar(sonar_index, msg.range);
   }
 
-  void apply_sonar(size_t i, double range)
+  // Runs the EKF update for one sonar range, counts the result, and publishes the innovation on ~/sonar_diagnostics.
+  //   sonar_index: which EKF sonar the reading is from (index into sonar_ox / sonar_oy / sonar_alpha)
+  //   range:       the measured range [m]
+  void update_from_sonar(size_t sonar_index, double range)
   {
     if (!have_imu_)
     {
       return; // wait until predict has a time base
     }
 
-    const SonarResult r = ekf_.update_sonar(static_cast<int>(i), range);
-    ++counts_[static_cast<int>(r)];
+    const SonarResult result = ekf_.update_sonar(static_cast<int>(sonar_index), range);
+    ++counts_[static_cast<int>(result)];
 
-    if (r == SonarResult::Recovered)
+    if (result == SonarResult::Recovered)
     {
-      RCLCPP_WARN(get_logger(), "sonar %zu gated %d times in a row, consistently: widened uncertainty to recover", i,
-                  ekf_.params().gate_reset_count);
+      RCLCPP_WARN(get_logger(), "sonar %zu gated %d times in a row, consistently: widened uncertainty to recover",
+                  sonar_index, ekf_.params().gate_reset_count);
     }
 
     // the innovation is only computed when the update actually ran
-    if (r == SonarResult::Used || r == SonarResult::Gated || r == SonarResult::Recovered)
+    if (result == SonarResult::Used || result == SonarResult::Gated || result == SonarResult::Recovered)
     {
       const double y = ekf_.last_innovation(), S = ekf_.last_innovation_var();
-      std_msgs::msg::Float64MultiArray d;
-      d.data = {static_cast<double>(i), range, range - y, y, S, y * y / S, r == SonarResult::Gated ? 0.0 : 1.0};
-      diag_pub_->publish(d);
+      std_msgs::msg::Float64MultiArray sonar_diagnostics;
+      sonar_diagnostics.data = {static_cast<double>(sonar_index), range, range - y, y, S, y * y / S,
+                result == SonarResult::Gated ? 0.0 : 1.0};
+      sonar_diagnostics_pub_->publish(sonar_diagnostics);
     }
   }
 
+  // Publishes the current estimate as Odometry on ~/odom (pose in frame_id, velocity in the body frame) and, if enabled, as TF.
+  //   stamp: time to put on the messages (the IMU sample's time)
   void publish(const rclcpp::Time &stamp)
   {
     const auto &x = ekf_.state();
     const auto &P = ekf_.cov();
     const double psi = x(EkfPlanar::PSI);
-    tf2::Quaternion q;
-    q.setRPY(0.0, 0.0, psi);
+    tf2::Quaternion orientation;
+    orientation.setRPY(0.0, 0.0, psi);
 
-    nav_msgs::msg::Odometry o;
-    o.header.stamp = stamp;
-    o.header.frame_id = frame_id_;
-    o.child_frame_id = child_frame_id_;
-    o.pose.pose.position.x = x(EkfPlanar::PX) + origin_x_;
-    o.pose.pose.position.y = x(EkfPlanar::PY) + origin_y_;
-    o.pose.pose.position.z = out_z_;
-    o.pose.pose.orientation.x = q.x();
-    o.pose.pose.orientation.y = q.y();
-    o.pose.pose.orientation.z = q.z();
-    o.pose.pose.orientation.w = q.w();
+    nav_msgs::msg::Odometry odom;
+    odom.header.stamp = stamp;
+    odom.header.frame_id = frame_id_;
+    odom.child_frame_id = child_frame_id_;
+    odom.pose.pose.position.x = x(EkfPlanar::PX) + origin_x_;
+    odom.pose.pose.position.y = x(EkfPlanar::PY) + origin_y_;
+    odom.pose.pose.position.z = out_z_;
+    odom.pose.pose.orientation.x = orientation.x();
+    odom.pose.pose.orientation.y = orientation.y();
+    odom.pose.pose.orientation.z = orientation.z();
+    odom.pose.pose.orientation.w = orientation.w();
 
     // pose covariance is 6x6 over (x, y, z, roll, pitch, yaw); fill the planar part
     const int pose_idx[3] = {0, 1, 5};
     const int ekf_idx[3] = {EkfPlanar::PX, EkfPlanar::PY, EkfPlanar::PSI};
-    for (int r = 0; r < 3; ++r)
+    for (int row = 0; row < 3; ++row)
     {
-      for (int c = 0; c < 3; ++c)
+      for (int col = 0; col < 3; ++col)
       {
-        o.pose.covariance[pose_idx[r] * 6 + pose_idx[c]] = P(ekf_idx[r], ekf_idx[c]);
+        odom.pose.covariance[pose_idx[row] * 6 + pose_idx[col]] = P(ekf_idx[row], ekf_idx[col]);
       }
     }
 
     // Odometry twist is in the child (body) frame: rotate the pool velocity by -psi
-    const double c = std::cos(psi), s = std::sin(psi);
+    const double cos_psi = std::cos(psi), sin_psi = std::sin(psi);
     Eigen::Matrix2d Rt;
-    Rt << c, s, -s, c;
+    Rt << cos_psi, sin_psi, -sin_psi, cos_psi;
     const Eigen::Vector2d vb = Rt * Eigen::Vector2d(x(EkfPlanar::VX), x(EkfPlanar::VY));
     const Eigen::Matrix2d Pv = Rt * P.block<2, 2>(EkfPlanar::VX, EkfPlanar::VX) * Rt.transpose();
-    o.twist.twist.linear.x = vb(0);
-    o.twist.twist.linear.y = vb(1);
-    o.twist.covariance[0] = Pv(0, 0);
-    o.twist.covariance[1] = o.twist.covariance[6] = Pv(0, 1);
-    o.twist.covariance[7] = Pv(1, 1);
-    odom_pub_->publish(o);
+    odom.twist.twist.linear.x = vb(0);
+    odom.twist.twist.linear.y = vb(1);
+    odom.twist.covariance[0] = Pv(0, 0);
+    odom.twist.covariance[1] = odom.twist.covariance[6] = Pv(0, 1);
+    odom.twist.covariance[7] = Pv(1, 1);
+    odom_pub_->publish(odom);
 
-    if (tf_)
+    if (tf_broadcaster_)
     {
-      geometry_msgs::msg::TransformStamped tr;
-      tr.header = o.header;
-      tr.child_frame_id = child_frame_id_;
-      tr.transform.translation.x = o.pose.pose.position.x;
-      tr.transform.translation.y = o.pose.pose.position.y;
-      tr.transform.translation.z = o.pose.pose.position.z;
-      tr.transform.rotation = o.pose.pose.orientation;
-      tf_->sendTransform(tr);
+      geometry_msgs::msg::TransformStamped tf;
+      tf.header = odom.header;
+      tf.child_frame_id = child_frame_id_;
+      tf.transform.translation.x = odom.pose.pose.position.x;
+      tf.transform.translation.y = odom.pose.pose.position.y;
+      tf.transform.translation.z = odom.pose.pose.position.z;
+      tf.transform.rotation = odom.pose.pose.orientation;
+      tf_broadcaster_->sendTransform(tf);
     }
   }
 
+  // Logs the estimate and how the sonar readings were handled since the last call (every 5 s), then clears the counts.
   void log_stats()
   {
     const auto &x = ekf_.state();
@@ -381,30 +455,39 @@ private:
     no_echo_ = 0;
   }
 
+  // ----- filter -----
   std::vector<int> sonar_fields_; // filled by load_params(), so declared before ekf_
   EkfPlanar ekf_;
+  EkfPlanar::State x0_; // start state and covariance, for ~/reset
+  EkfPlanar::Cov P0_;
 
+  // ----- gyro bias measured at the start -----
+  bool measure_bias_ = false, measuring_bias_ = false;
+  GyroBiasEstimator bias_est_; // set up in the constructor from gyro_bias_duration and gyro_sigma
+
+  // ----- parameters -----
   std::string frame_id_, child_frame_id_;
   double origin_x_ = 0, origin_y_ = 0, out_z_ = 0;
   bool publish_tf_ = true, tilt_compensate_ = true;
   double min_confidence_ = 50, max_imu_gap_ = 0.5;
 
+  // ----- IMU timing -----
   bool have_imu_ = false;
   rclcpp::Time last_imu_;
 
+  // ----- stats for log_stats() -----
   std::array<int, 6> counts_{}; // indexed by SonarResult
   int low_confidence_ = 0, no_echo_ = 0;
 
+  // ----- ROS interfaces -----
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<sonar_msgs::msg::ThreeSonarDepth>::SharedPtr sonar_sub_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> range_subs_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
-  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr diag_pub_;
-  std::unique_ptr<tf2_ros::TransformBroadcaster> tf_;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr sonar_diagnostics_pub_;
+  std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr stats_timer_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
-  EkfPlanar::State x0_; // start state and covariance, for ~/reset
-  EkfPlanar::Cov P0_;
 };
 
 int main(int argc, char **argv)

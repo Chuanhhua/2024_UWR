@@ -5,7 +5,9 @@ spawn pose and reset the planar EKF to its start pose.
   pixi run reset-run               # config gazebo_7sonar
   pixi run reset-run gazebo_3sonar
 
-Then start the driver again (in its pane: Up arrow, Enter). Gazebo, the
+Then start the driver again (in its pane: Up arrow, Enter), after the EKF's
+"gyro bias" log line (about 2 s: it measures the bias while the robot is
+still). Gazebo, the
 bridge, the EKF node and Foxglove keep running; Foxglove's trails restart
 by themselves when the pose jumps.
 
