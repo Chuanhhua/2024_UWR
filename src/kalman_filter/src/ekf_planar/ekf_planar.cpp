@@ -292,10 +292,10 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
   }
 
   const double R = ekf_params_.sonar_sigma * ekf_params_.sonar_sigma; // measurement noise variance
-  std::deque<double> &streak = gated_innovations_[sonar]; // innovations of this sonar's current run of rejections
+  std::deque<double> &streak = gated_innovations_[sonar];             // innovations of this sonar's current run of rejections
   if (scalar_update(range - h, H, R, ekf_params_.gate_chi2))
   {
-    streak.clear();                                       // accepted: the run of rejections is over
+    streak.clear(); // accepted: the run of rejections is over
     return SonarResult::Used;
   }
 
@@ -305,21 +305,21 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
   const int count = ekf_params_.gate_reset_count;
   if (count <= 0)
   {
-    return SonarResult::Gated;                            // recovery disabled
+    return SonarResult::Gated; // recovery disabled
   }
-  streak.push_back(range - h);                            // remember this rejected reading's innovation
+  streak.push_back(range - h); // remember this rejected reading's innovation
   if (static_cast<int>(streak.size()) > count)
   {
-    streak.pop_front();                                   // keep only the last `count` (a sliding window)
+    streak.pop_front(); // keep only the last `count` (a sliding window)
   }
   if (static_cast<int>(streak.size()) < count)
   {
-    return SonarResult::Gated;                            // not enough rejections in a row yet
+    return SonarResult::Gated; // not enough rejections in a row yet
   }
   const auto [lo, hi] = std::minmax_element(streak.begin(), streak.end());
   if (ekf_params_.gate_reset_spread > 0.0 && *hi - *lo > ekf_params_.gate_reset_spread)
   {
-    return SonarResult::Gated;                            // they disagree with each other: blame the sonar, not the filter
+    return SonarResult::Gated; // they disagree with each other: blame the sonar, not the filter
   }
 
   // Lost: admit more uncertainty, then take this reading without the gate.
@@ -375,7 +375,7 @@ void EkfPlanar::update_no_sideslip()
 bool EkfPlanar::scalar_update(double innovation, const Row &H, double R, double gate_chi2)
 {
   const double S = (H * P_ * H.transpose())(0, 0) + R; // S is the variance expected for the innovation
-  last_y_ = innovation;                               // saved for diagnostics or logging
+  last_y_ = innovation;                                // saved for diagnostics or logging
   last_S_ = S;                                         // saved for diagnostics or logging
 
   // This is a chi-square gate. The squared innovation divided by S measures how surprising the
@@ -388,7 +388,7 @@ bool EkfPlanar::scalar_update(double innovation, const Row &H, double R, double 
   }
 
   const State K = P_ * H.transpose() / S; // Kalman gain
-  x_ += K * innovation;                  // Applies the correction
+  x_ += K * innovation;                   // Applies the correction
   x_(PSI) = wrap_angle(x_(PSI));          // keep heading in [−π, π]
 
   // Joseph form: same result as (I - KH)P, but stays symmetric and positive
