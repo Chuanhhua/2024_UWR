@@ -85,3 +85,82 @@ TEST(GyroBiasEstimator, ResetStartsAFreshWindow)
     ASSERT_TRUE(r.ok);
     EXPECT_NEAR(r.bias, -0.01, 4 * r.sigma);
 }
+
+// ----- AccelBiasEstimator -----
+
+namespace
+{
+constexpr double kAccelNoise = 0.006;  // accel noise std [m/s^2] (the sim's)
+
+// Feeds accel x / y = bias + noise at kRate until the estimator says the window is done.
+AccelBiasEstimator::Result run_accel(AccelBiasEstimator &est, double bias_x, double bias_y, unsigned seed = 1)
+{
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> noise(0.0, kAccelNoise);
+    for (int i = 0;; ++i) {
+        const double t = 100.0 + i / kRate;
+        const double ax = bias_x + noise(rng);
+        const double ay = bias_y + noise(rng);
+        if (est.add(t, ax, ay))
+            return est.result();
+    }
+}
+}  // namespace
+
+// Still robot: the means are the x and y biases, to within a few std errors.
+TEST(AccelBiasEstimator, StillRobotGivesTheBias)
+{
+    AccelBiasEstimator est(2.0, 0.05);
+    const auto r = run_accel(est, 0.04, -0.02);
+    ASSERT_TRUE(r.ok);
+    EXPECT_EQ(r.samples, 201);  // 2 s at 100 Hz, both ends included
+    const double std_err = kAccelNoise / std::sqrt(201.0);
+    EXPECT_NEAR(r.bias_x, 0.04, 4 * std_err);
+    EXPECT_NEAR(r.bias_y, -0.02, 4 * std_err);
+    EXPECT_NEAR(r.std_x, kAccelNoise, 0.2 * kAccelNoise);
+    EXPECT_NEAR(r.std_y, kAccelNoise, 0.2 * kAccelNoise);
+}
+
+// A push on one axis is enough to reject the window: here y goes from 0 to
+// 0.5 m/s^2 halfway, spreading y far over 3 x accel_sigma while x stays still.
+TEST(AccelBiasEstimator, MovingRobotIsRejected)
+{
+    AccelBiasEstimator est(2.0, 0.05);
+    std::mt19937 rng(2);
+    std::normal_distribution<double> noise(0.0, kAccelNoise);
+    AccelBiasEstimator::Result r;
+    for (int i = 0;; ++i) {
+        const double t = i / kRate;
+        const double ax = noise(rng);
+        const double ay = (t > 1.0 ? 0.5 : 0.0) + noise(rng);
+        if (est.add(t, ax, ay)) {
+            r = est.result();
+            break;
+        }
+    }
+    EXPECT_FALSE(r.ok);
+    EXPECT_LT(r.std_x, 3 * 0.05);  // x alone would have passed
+}
+
+// Fewer than 10 samples in the window is not enough to trust.
+TEST(AccelBiasEstimator, TooFewSamplesIsRejected)
+{
+    AccelBiasEstimator est(0.05, 0.05);  // 0.05 s at 100 Hz: 6 samples
+    const auto r = run_accel(est, 0.04, -0.02);
+    EXPECT_FALSE(r.ok);
+    EXPECT_LT(r.samples, 10);
+}
+
+// reset() starts a fresh window: the old samples do not leak into the next result.
+TEST(AccelBiasEstimator, ResetStartsAFreshWindow)
+{
+    AccelBiasEstimator est(2.0, 0.05);
+    run_accel(est, 0.3, 0.3);
+    est.reset();
+    EXPECT_TRUE(est.empty());
+    const auto r = run_accel(est, -0.05, 0.01, 3);
+    ASSERT_TRUE(r.ok);
+    const double std_err = kAccelNoise / std::sqrt(201.0);
+    EXPECT_NEAR(r.bias_x, -0.05, 4 * std_err);
+    EXPECT_NEAR(r.bias_y, 0.01, 4 * std_err);
+}

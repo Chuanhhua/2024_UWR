@@ -15,11 +15,14 @@
 // Services
 //   ~/reset       (std_srvs/Trigger)           back to the start pose (init_*), as at launch
 //
-// Gyro bias (measure_gyro_bias)
-//   After launch and after ~/reset the robot must sit still for
-//   gyro_bias_duration seconds: the node holds (and publishes) the start pose,
-//   ignores the sonars, and averages gyro z. The mean is the starting gyro
-//   bias. If the gyro was not still, it falls back to bias 0 / init_bias_sigma.
+// IMU bias (measure_gyro_bias, measure_accel_bias)
+//   After launch and after ~/reset the robot must sit still for bias_duration
+//   seconds: the node holds (and publishes) the start pose, ignores the sonars,
+//   and averages gyro z and the levelled accel x / y.
+//   Gyro:  the mean is the starting value of the EKF's gyro bias state. If the
+//          gyro was not still, it falls back to bias 0 / init_bias_sigma.
+//   Accel: the mean is a fixed bias, subtracted from every later sample before
+//          predict (not an EKF state). If the accel was not still, it stays 0.
 //
 // Frames
 //   The EKF works in the pool frame (origin at the left wall / near end corner,
@@ -96,12 +99,16 @@ public:
     x0_ = x0; // kept for ~/reset
     P0_ = P0;
 
-    // Gyro bias measured at the start (and after ~/reset): the robot sits still
-    // for gyro_bias_duration seconds while the filter holds the start pose; the
-    // mean gyro z is then the starting bias, and its std error the bias std.
-    measure_bias_ = declare_parameter("measure_gyro_bias", false);
-    bias_est_ = GyroBiasEstimator(declare_parameter("gyro_bias_duration", 2.0), ekf_.params().gyro_sigma);
-    measuring_bias_ = measure_bias_;
+    // IMU bias measured at the start (and after ~/reset): the robot sits still
+    // for bias_duration seconds while the filter holds the start pose.
+    //   gyro:  the mean gyro z is the starting bias state, its std error the bias std
+    //   accel: the mean levelled accel x / y is a fixed bias, subtracted before predict
+    measure_gyro_bias_ = declare_parameter("measure_gyro_bias", false);
+    measure_accel_bias_ = declare_parameter("measure_accel_bias", false);
+    const double bias_duration = declare_parameter("bias_duration", 2.0);
+    gyro_bias_est_ = GyroBiasEstimator(bias_duration, ekf_.params().gyro_sigma);
+    accel_bias_est_ = AccelBiasEstimator(bias_duration, ekf_.params().accel_sigma);
+    measuring_bias_ = measure_gyro_bias_ || measure_accel_bias_;
 
     // ----- output -----
     frame_id_ = declare_parameter("frame_id", std::string("world"));
@@ -165,8 +172,10 @@ public:
         {
                 ekf_.init(x0_, P0_);
                 have_imu_ = false;  // the next IMU sample starts the prediction afresh
-                measuring_bias_ = measure_bias_;  // and measures the gyro bias again first
-                bias_est_.reset();
+                measuring_bias_ = measure_gyro_bias_ || measure_accel_bias_;  // and measures the IMU bias again first
+                gyro_bias_est_.reset();
+                accel_bias_est_.reset();
+                accel_bias_.setZero();
                 counts_.fill(0);
                 low_confidence_ = 0;
                 no_echo_ = 0;
@@ -240,23 +249,45 @@ private:
     return params;
   }
 
-  // Adds one gyro sample to the bias measurement and, once the window is over, writes the measured bias into the filter.
+  // Adds one IMU sample to the bias measurement and, once the window is over, applies the measured biases.
   //   stamp:  time of the IMU sample
   //   gyro_z: measured yaw rate [rad/s]
-  void measure_gyro_bias(const rclcpp::Time &stamp, double gyro_z)
+  //   accel:  levelled planar acceleration [m/s^2], as level_accel() returns it
+  void measure_bias(const rclcpp::Time &stamp, double gyro_z, const Eigen::Vector2d &accel)
   {
-    if (bias_est_.empty())
+    if (gyro_bias_est_.empty())
     {
-      RCLCPP_INFO(get_logger(), "measuring the gyro bias: keep the robot still for %.1f s", bias_est_.duration());
+      RCLCPP_INFO(get_logger(), "measuring the %s bias: keep the robot still for %.1f s",
+                  measure_gyro_bias_ && measure_accel_bias_ ? "gyro and accel"
+                  : measure_gyro_bias_                     ? "gyro"
+                                                           : "accel",
+                  gyro_bias_est_.duration());
     }
-    if (!bias_est_.add(stamp.seconds(), gyro_z))
+    // Both get the same stamps and duration, so their windows end on the same sample.
+    const double t = stamp.seconds();
+    const bool done = gyro_bias_est_.add(t, gyro_z);
+    accel_bias_est_.add(t, accel.x(), accel.y());
+    if (!done)
     {
       return;
     }
     measuring_bias_ = false;
-    const GyroBiasEstimator::Result result = bias_est_.result();
-    bias_est_.reset();
+    if (measure_gyro_bias_)
+    {
+      apply_gyro_bias(gyro_bias_est_.result());
+    }
+    if (measure_accel_bias_)
+    {
+      apply_accel_bias(accel_bias_est_.result());
+    }
+    gyro_bias_est_.reset();
+    accel_bias_est_.reset();
+  }
 
+  // Writes a measured gyro bias into the filter's bias state (value and std), or warns and leaves it if the measurement failed.
+  //   result: the finished gyro bias measurement
+  void apply_gyro_bias(const GyroBiasEstimator::Result &result)
+  {
     if (!result.ok)
     {
       RCLCPP_WARN(get_logger(), "gyro bias not measured (%d samples, std %.4f rad/s: robot not still?): "
@@ -275,14 +306,51 @@ private:
                 result.sigma * 180 / M_PI, result.samples);
   }
 
-  // IMU topic callback: measures the gyro bias first if asked, then predicts with the levelled acceleration and yaw rate and publishes.
+  // Stores a measured accel bias, to be subtracted before every predict, or warns and keeps 0 if the measurement failed.
+  //   result: the finished accel bias measurement
+  void apply_accel_bias(const AccelBiasEstimator::Result &result)
+  {
+    if (!result.ok)
+    {
+      RCLCPP_WARN(get_logger(), "accel bias not measured (%d samples, std x %.3f y %.3f m/s^2: robot not still?): "
+                                "using no accel bias",
+                  result.samples, result.std_x, result.std_y);
+      return;
+    }
+    accel_bias_ = Eigen::Vector2d(result.bias_x, result.bias_y);
+    RCLCPP_INFO(get_logger(), "accel bias x %.4f y %.4f m/s^2 (sample std x %.4f y %.4f) from %d samples",
+                result.bias_x, result.bias_y, result.std_x, result.std_y, result.samples);
+  }
+
+  // Planar acceleration in a level frame that turns with the robot.
+  // The accelerometer measures specific force (gravity included). Undoing roll
+  // and pitch puts gravity on z only, leaving the planar acceleration on x / y.
+  // Without an orientation (or with tilt_compensate off) it returns raw x / y.
+  //   msg: the IMU sample (accelerometer, and orientation for the tilt compensation)
+  Eigen::Vector2d level_accel(const sensor_msgs::msg::Imu &msg) const
+  {
+    tf2::Vector3 accel(msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z);
+    if (tilt_compensate_ && msg.orientation_covariance[0] >= 0.0)
+    { // -1 = no orientation
+      const tf2::Quaternion orientation(msg.orientation.x, msg.orientation.y, msg.orientation.z, msg.orientation.w);
+      double roll, pitch, yaw;
+      tf2::Matrix3x3(orientation).getRPY(roll, pitch, yaw);
+      tf2::Matrix3x3 level;
+      level.setRPY(roll, pitch, 0.0);
+      accel = level * accel;
+    }
+    return Eigen::Vector2d(accel.x(), accel.y());
+  }
+
+  // IMU topic callback: measures the IMU bias first if asked, then predicts with the levelled, bias-corrected acceleration and yaw rate and publishes.
   //   msg: the IMU sample (gyro z, accelerometer, and orientation for the tilt compensation)
   void imu_callback(const sensor_msgs::msg::Imu &msg)
   {
     const rclcpp::Time stamp(msg.header.stamp);
+    const Eigen::Vector2d accel = level_accel(msg);
     if (measuring_bias_)
     {
-      measure_gyro_bias(stamp, msg.angular_velocity.z); // hold the start pose (no predict, sonar ignored) meanwhile
+      measure_bias(stamp, msg.angular_velocity.z, accel); // hold the start pose (no predict, sonar ignored) meanwhile
       publish(stamp);
       return;
     }
@@ -300,21 +368,7 @@ private:
       return;
     }
 
-    // The accelerometer measures specific force (gravity included). Undo
-    // roll and pitch so gravity lands on z only, leaving planar acceleration
-    // in a level frame that turns with the robot.
-    tf2::Vector3 accel(msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z);
-    if (tilt_compensate_ && msg.orientation_covariance[0] >= 0.0)
-    { // -1 = no orientation
-      const tf2::Quaternion orientation(msg.orientation.x, msg.orientation.y, msg.orientation.z, msg.orientation.w);
-      double roll, pitch, yaw;
-      tf2::Matrix3x3(orientation).getRPY(roll, pitch, yaw);
-      tf2::Matrix3x3 level;
-      level.setRPY(roll, pitch, 0.0);
-      accel = level * accel;
-    }
-
-    ekf_.predict(Eigen::Vector2d(accel.x(), accel.y()), msg.angular_velocity.z, dt);
+    ekf_.predict(accel - accel_bias_, msg.angular_velocity.z, dt);
     ekf_.update_no_sideslip();
     publish(stamp);
   }
@@ -461,9 +515,11 @@ private:
   EkfPlanar::State x0_; // start state and covariance, for ~/reset
   EkfPlanar::Cov P0_;
 
-  // ----- gyro bias measured at the start -----
-  bool measure_bias_ = false, measuring_bias_ = false;
-  GyroBiasEstimator bias_est_; // set up in the constructor from gyro_bias_duration and gyro_sigma
+  // ----- IMU bias measured at the start -----
+  bool measure_gyro_bias_ = false, measure_accel_bias_ = false, measuring_bias_ = false;
+  GyroBiasEstimator gyro_bias_est_;   // set up in the constructor from bias_duration and gyro_sigma
+  AccelBiasEstimator accel_bias_est_; // set up in the constructor from bias_duration and accel_sigma
+  Eigen::Vector2d accel_bias_ = Eigen::Vector2d::Zero(); // measured accel x / y bias, subtracted before predict [m/s^2]
 
   // ----- parameters -----
   std::string frame_id_, child_frame_id_;
