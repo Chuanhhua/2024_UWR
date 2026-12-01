@@ -38,7 +38,7 @@
     gyro_sigma: 0.005                # gyro noise, std [rad/s]
     gyro_bias_walk: 0.0001           # how fast the gyro bias may wander [rad/s/sqrt(s)]
     accel_sigma: 0.05                # accelerometer noise, std [m/s^2] (also covers small biases)
-    sideslip_sigma: 0.01             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption)
+    sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption). As in the sim: too small and the EKF over-trusts "no sideways motion" and loses its heading; a real robot (tether, currents, thrusters) slips at least as much as the sim
 
     # ---- bad readings ----
     gate_chi2: 6.63                  # reject a sonar reading whose innovation^2 / S exceeds this (6.63 = 99%)
@@ -54,9 +54,11 @@
     init_psi: 0.7853981633974483     # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
     # start uncertainty, as stds: each is squared onto the diagonal of the starting covariance P
     # (px, py, psi, vx, vy, gyro bias); off-diagonals start at 0. ~/reset restores the same P.
-    init_x_sigma: 0.1                # how sure you are of init_x (across the pool), std [m]
-    init_y_sigma: 0.1                # how sure you are of init_y (along the pool), std [m]
-    init_psi_sigma: 0.05             # how sure you are of init_psi, std [rad]
+    # First tests: wide, so the sonars can correct a robot placed by hand. Tighten
+    # (e.g. 0.1 m / 0.05 rad) once the start placement is repeatable (marks, a jig).
+    init_x_sigma: 0.3                # how sure you are of init_x (across the pool), std [m]
+    init_y_sigma: 0.3                # how sure you are of init_y (along the pool), std [m]
+    init_psi_sigma: 0.17             # how sure you are of init_psi, std [rad] (0.17 = 10 deg)
     init_vel_sigma: 0.02             # start velocity uncertainty, std [m/s] (the robot starts at rest)
     init_bias_sigma: 0.01            # start gyro bias uncertainty, std [rad/s] (only if the bias is not measured)
     measure_gyro_bias: true          # at start and after ~/reset, keep the robot still while the gyro bias is measured (starting value of the bias state)
