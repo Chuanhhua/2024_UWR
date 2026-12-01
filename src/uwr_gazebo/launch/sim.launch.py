@@ -42,7 +42,8 @@ def make_sim(context):
     noise = cfg['noise']
     xacro_cmd = (f"xacro {xacro_file} sonar_max_range:={cfg['sonar_max_range']}"
                  f" sonar_noise_std:={noise['sonar_std']}"
-                 f" imu_gyro_std:={noise['imu_gyro_std']} imu_accel_std:={noise['imu_accel_std']}")
+                 f" imu_gyro_std:={noise['imu_gyro_std']} imu_accel_std:={noise['imu_accel_std']}"
+                 f" imu_gyro_bias:={noise['imu_gyro_bias']} imu_accel_bias:={noise['imu_accel_bias']}")
     robot_description = ParameterValue(Command(xacro_cmd), value_type=str)
 
     spawn = cfg['spawn']

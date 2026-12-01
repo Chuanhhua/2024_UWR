@@ -18,6 +18,8 @@ noise:                             # sensor noise and bad sonar readings added b
   sonar_std: 0.01                  # sonar range noise, std [m], on every sonar ray
   imu_gyro_std: 0.0012             # IMU gyro noise, std [rad/s], each axis
   imu_accel_std: 0.006             # IMU accelerometer noise, std [m/s^2], each axis
+  imu_gyro_bias: 0.002             # IMU gyro bias [rad/s] (0.11 deg/s), each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_gyro_bias)
+  imu_accel_bias: 0.05             # IMU accelerometer bias [m/s^2], each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_accel_bias)
   sonar_dropout: 0.05              # probability a sonar reading is lost (no echo, published as +inf)
   sonar_outlier: 0.02              # probability a sonar reading is a spurious echo (random range, min to max)
   sonar_seed: 0                    # random seed for the dropouts and outliers, so a run can be repeated
