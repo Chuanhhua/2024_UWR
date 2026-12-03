@@ -1,7 +1,8 @@
 // ROS 2 wrapper around EkfPlanar.
 //
 // Inputs
-//   imu_topic   (sensor_msgs/Imu)              predict + no-sideslip update
+//   imu_topic   (sensor_msgs/Imu)              predict + no-sideslip update; a gap longer
+//                                              than max_imu_gap is bridged at constant velocity
 //   range_topics (sensor_msgs/Range, one per sonar), or if that is empty
 //   sonar_topic (sonar_msgs/ThreeSonarDepth)   one range update per configured sonar
 //
@@ -246,6 +247,8 @@ private:
     params.gyro_sigma = declare_parameter("gyro_sigma", params.gyro_sigma);
     params.gyro_bias_walk = declare_parameter("gyro_bias_walk", params.gyro_bias_walk);
     params.sideslip_sigma = declare_parameter("sideslip_sigma", params.sideslip_sigma);
+    params.gap_accel_sigma = declare_parameter("gap_accel_sigma", params.gap_accel_sigma);
+    params.gap_yaw_rate_sigma = declare_parameter("gap_yaw_rate_sigma", params.gap_yaw_rate_sigma);
     return params;
   }
 
@@ -362,13 +365,25 @@ private:
     }
     const double dt = (stamp - last_imu_).seconds();
     last_imu_ = stamp;
-    if (dt <= 0.0 || dt > max_imu_gap_)
+    if (dt <= 0.0)
     {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "skipping IMU sample, dt = %.3f s", dt);
       return;
     }
 
-    ekf_.predict(accel - accel_bias_, msg.angular_velocity.z, dt);
+    if (dt > max_imu_gap_)
+    {
+      // Too long to integrate this sample's accel / gyro across: bridge the gap at
+      // constant velocity and heading instead, so the position keeps moving and P
+      // grows with the missing time (the sonars then pull it back in).
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                           "IMU gap of %.3f s: predicted across it at constant velocity", dt);
+      ekf_.predict_gap(dt);
+    }
+    else
+    {
+      ekf_.predict(accel - accel_bias_, msg.angular_velocity.z, dt);
+    }
     ekf_.update_no_sideslip();
     publish(stamp);
   }

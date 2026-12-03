@@ -15,7 +15,9 @@
                     /sonar/sonar_back_left/range, 
                     /sonar/sonar_back_right/range]
     tilt_compensate: true            # use the IMU orientation to level the accelerometer (needs orientation in the Imu msg)
-    max_imu_gap: 0.5                 # IMU gap that resets the prediction instead of integrating across it [s]
+    max_imu_gap: 0.5                 # IMU gap above which the sample's accel / gyro are not integrated; the gap is bridged at constant velocity and heading instead [s]
+    gap_accel_sigma: 0.2             # unknown acceleration during such a gap, std [m/s^2]: how fast position / velocity uncertainty grows over it
+    gap_yaw_rate_sigma: 0.1          # unknown turn rate during such a gap, std [rad/s] (0.1 = 5.7 deg/s): how fast heading uncertainty grows over it
 
     # ---- sonar layout (body frame: x forward, y left, from base_link) ---- TODO: measure on the robot; these are the design values
     sonar_ox:    [0.15, -0.15, 0.15, 0.15, -0.15, -0.15]                   # mount position along x (forward) [m]

@@ -119,9 +119,34 @@ void EkfPlanar::predict(const Eigen::Vector2d &a_body, double gyro_z, double dt)
   const Cov F = F_jacobian(x_, a_body, dt); // slopes at the OLD state
   x_ = f(x_, a_body, gyro_z, dt);           // move the guess forward using motion model
 
-  // Process noise: accelerometer noise held over dt (isotropic, so the
-  // rotation does not matter), gyro noise on heading, random walk on bias.
-  const double qa = ekf_params_.accel_sigma * ekf_params_.accel_sigma;
+  // Process noise: accelerometer noise held over dt, gyro noise on heading, random walk on bias.
+  P_ = F * P_ * F.transpose() + process_noise(dt, ekf_params_.accel_sigma, ekf_params_.gyro_sigma);
+}
+
+void EkfPlanar::predict_gap(double dt)
+{
+  if (dt <= 0.0)
+  {
+    return;
+  }
+
+  // No IMU data: assume constant velocity and heading. Zero acceleration, and a
+  // measured yaw rate equal to the bias, so the corrected turn rate is zero.
+  const Eigen::Vector2d no_accel = Eigen::Vector2d::Zero();
+  const Cov F = F_jacobian(x_, no_accel, dt);
+  x_ = f(x_, no_accel, x_(BG), dt);
+
+  // The noise is the unknown motion during the gap, not the sensor noise.
+  P_ = F * P_ * F.transpose() +
+       process_noise(dt, ekf_params_.gap_accel_sigma, ekf_params_.gap_yaw_rate_sigma);
+}
+
+// Process noise over dt: white acceleration of std accel_sigma on each axis
+// (isotropic, so the heading rotation does not matter), white turn rate of std
+// yaw_rate_sigma on heading, and the random walk on the gyro bias.
+EkfPlanar::Cov EkfPlanar::process_noise(double dt, double accel_sigma, double yaw_rate_sigma) const
+{
+  const double qa = accel_sigma * accel_sigma;
   const double dt2 = dt * dt;
   Cov Q = Cov::Zero();
   for (int pos : {PX, PY})

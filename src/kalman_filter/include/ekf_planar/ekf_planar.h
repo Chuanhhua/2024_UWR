@@ -95,6 +95,12 @@ public:
     double gyro_bias_walk = 1e-4; // [rad/s/sqrt(s)] how fast the gyro bias may wander
 
     double sideslip_sigma = 0.01; // Non-holonomic constraint: std of sideways body velocity [m/s]
+
+    // IMU gaps (predict_gap). With no IMU data the real acceleration and turn rate
+    // during the gap are unknown, so these are how much the robot may have
+    // accelerated / turned, not sensor noise. They set how fast P grows over a gap.
+    double gap_accel_sigma = 0.2;    // [m/s^2] unknown acceleration during a gap
+    double gap_yaw_rate_sigma = 0.1; // [rad/s] unknown turn rate during a gap (0.1 = 5.7 deg/s)
   };
 
   // Recovered: the reading was used after gate_reset_count gated readings in a row that agreed with each other
@@ -116,6 +122,11 @@ public:
   // a_body: gravity-free planar acceleration in the body frame [m/s^2]
   // gyro_z: measured yaw rate [rad/s]
   void predict(const Eigen::Vector2d &a_body, double gyro_z, double dt);
+
+  // Predict across a gap in the IMU data: constant velocity and heading (zero
+  // acceleration, yaw rate = the bias), with gap_accel_sigma / gap_yaw_rate_sigma
+  // as process noise so the uncertainty grows to match the missing time.
+  void predict_gap(double dt);
 
   SonarResult update_sonar(int sonar, double range); // correct with one sonar reading
   void update_no_sideslip();                         // apply "no sideways motion"

@@ -220,6 +220,52 @@ TEST(EkfPlanarGeometry, ConeEdgeClipsSideWallFirst)
     EXPECT_EQ(thin.sonar_model(make_state(1.0, 2.0, 45 * kDeg), FRONT_LEFT, h), EkfPlanar::SonarResult::Used);
 }
 
+// ------------------------------------------------------------ IMU gaps
+
+// Across a gap the robot keeps its velocity and heading, and the uncertainty
+// grows with the gap from gap_accel_sigma / gap_yaw_rate_sigma.
+TEST(EkfPlanarGap, ConstantVelocityAndGrowingUncertainty)
+{
+    EkfPlanar::Params p = pool_params();
+    EkfPlanar ekf(p);
+    const double bias = 0.01;
+    ekf.init(make_state(2.0, 5.0, 30 * kDeg, 0.3, -0.1, bias), EkfPlanar::Cov::Identity() * 1e-4);
+    const EkfPlanar::Cov P_before = ekf.cov();
+
+    const double gap = 2.0;
+    ekf.predict_gap(gap);
+    const EkfPlanar::State &x = ekf.state();
+    const EkfPlanar::Cov &P = ekf.cov();
+
+    EXPECT_NEAR(x(EkfPlanar::PX), 2.0 + 0.3 * gap, 1e-12);
+    EXPECT_NEAR(x(EkfPlanar::PY), 5.0 - 0.1 * gap, 1e-12);
+    EXPECT_NEAR(x(EkfPlanar::PSI), 30 * kDeg, 1e-12);  // no turn: the yaw rate used is the bias
+    EXPECT_NEAR(x(EkfPlanar::VX), 0.3, 1e-12);
+    EXPECT_NEAR(x(EkfPlanar::VY), -0.1, 1e-12);
+    EXPECT_NEAR(x(EkfPlanar::BG), bias, 1e-12);
+
+    // at least the gap noise on top of what was there
+    const double qa = p.gap_accel_sigma * p.gap_accel_sigma;
+    EXPECT_GE(P(EkfPlanar::PX, EkfPlanar::PX), P_before(EkfPlanar::PX, EkfPlanar::PX) + qa * std::pow(gap, 4) / 4 - 1e-12);
+    EXPECT_GE(P(EkfPlanar::VX, EkfPlanar::VX), P_before(EkfPlanar::VX, EkfPlanar::VX) + qa * gap * gap - 1e-12);
+    EXPECT_GE(P(EkfPlanar::PSI, EkfPlanar::PSI),
+              P_before(EkfPlanar::PSI, EkfPlanar::PSI) + std::pow(p.gap_yaw_rate_sigma * gap, 2) - 1e-12);
+    EXPECT_TRUE(P.isApprox(P.transpose()));
+}
+
+// A gap of zero or negative length changes nothing.
+TEST(EkfPlanarGap, NonPositiveGapIsIgnored)
+{
+    EkfPlanar ekf(pool_params());
+    ekf.init(make_state(2.0, 5.0, 0.0, 0.3, 0.0), EkfPlanar::Cov::Identity() * 1e-4);
+    const EkfPlanar::State x0 = ekf.state();
+    const EkfPlanar::Cov P0 = ekf.cov();
+    ekf.predict_gap(0.0);
+    ekf.predict_gap(-1.0);
+    EXPECT_EQ(ekf.state(), x0);
+    EXPECT_EQ(ekf.cov(), P0);
+}
+
 // ------------------------------------------------------------ Recovery
 
 // The filter is 1 m wrong but confident, so it gates every true reading.
