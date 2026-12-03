@@ -36,23 +36,26 @@
     max_incidence: 0.873             # most oblique beam-to-wall angle still trusted [rad] (0.873 = 50 deg)
 
     # ---- noise the EKF assumes ---- TODO: estimate from a bag of the robot sitting still (std of each signal)
-    sonar_sigma: 0.02                # sonar range noise, std [m]
+    # For process noise Q
+    accel_sigma: 0.05                # accelerometer noise, std [m/s^2] (also covers small biases)
     gyro_sigma: 0.005                # gyro noise, std [rad/s]
     gyro_bias_walk: 0.0001           # how fast the gyro bias may wander [rad/s/sqrt(s)]
-    accel_sigma: 0.05                # accelerometer noise, std [m/s^2] (also covers small biases)
+    # For measurement noise R
+    sonar_sigma: 0.02                # sonar range noise, std [m]
     sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption). As in the sim: too small and the EKF over-trusts "no sideways motion" and loses its heading; a real robot (tether, currents, thrusters) slips at least as much as the sim
 
-    # ---- bad readings ----
-    gate_chi2: 6.63                  # reject a sonar reading whose innovation^2 / S exceeds this (6.63 = 99%)
-    gate_reset_count: 20             # after this many rejections in a row that agree with each other, trust the next reading anyway (0 = never). TODO: a steady wrong-wall echo still agrees with itself; consider 0 if that happens
-    gate_reset_spread: 0.2           # [m] most the rejected readings' innovations may spread (max - min) and still count as agreeing (0 = no check)
+    # ---- bad readings and recovery ---- TODO: a steady wrong-wall echo still agrees with itself
+    gate_chi2: 6.63                  # reject a sonar reading whose innovation^2 / S exceeds this (6.63 = 99%), S is the variance of the innovation
+    gate_reset_count: 20             # 1st recovery criterion: after this many rejections in a row (and all within gate_reset_spread), trust the next reading anyway (0 = never).
+    gate_reset_spread: 0.2           # 2nd recovery criterion: recovery only fires if the spread (max - min) of the rejected readings' innovations is less than this [m] (0 = no check)
+    # extra uncertainty added to P on recovery (the EKF trusts the next reading anyway)
     reset_pos_sigma: 0.5             # on such a recovery, extra position std added to x and y [m]
     reset_psi_sigma: 0.087           # on such a recovery, extra heading std added [rad] (0.087 = 5 deg)
     reset_vel_sigma: 0.1             # on such a recovery, extra velocity std added to vx and vy [m/s]
 
     # ---- start pose (pool frame) ---- TODO: where the robot is placed at the start of the run
     init_x: 1.0                      # across the pool, from the left wall [m]
-    init_y: 8.0                      # along the pool, from the bottom wall [m]
+    init_y: 6.0                      # along the pool, from the bottom wall [m]
     init_psi: 0.7853981633974483     # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
     # start uncertainty, as stds: each is squared onto the diagonal of the starting covariance P
     # (px, py, psi, vx, vy, gyro bias); off-diagonals start at 0. ~/reset restores the same P.

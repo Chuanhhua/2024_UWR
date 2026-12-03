@@ -156,10 +156,9 @@ EkfPlanar::Cov EkfPlanar::process_noise(double dt, double accel_sigma, double ya
     Q(pos, vel) = Q(vel, pos) = qa * dt2 * dt / 2.0;
     Q(vel, vel) = qa * dt2;
   }
-  Q(PSI, PSI) = ekf_params_.gyro_sigma * ekf_params_.gyro_sigma * dt2;
+  Q(PSI, PSI) = yaw_rate_sigma * yaw_rate_sigma * dt2;
   Q(BG, BG) = ekf_params_.gyro_bias_walk * ekf_params_.gyro_bias_walk * dt;
-
-  P_ = F * P_ * F.transpose() + Q;
+  return Q;
 }
 
 // ----- sonar -----

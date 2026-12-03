@@ -169,6 +169,9 @@ private:
   // Returns false (and changes nothing) if the innovation fails the chi-square gate.
   bool scalar_update(double innovation, const Row &H, double R, double gate_chi2);
 
+  // Process noise Q over dt for the given acceleration and turn-rate stds.
+  Cov process_noise(double dt, double accel_sigma, double yaw_rate_sigma) const;
+
   Params ekf_params_;
   State x_;
   Cov P_;
