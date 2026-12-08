@@ -27,7 +27,9 @@
        imu_gyro_std      [rad/s] gaussian gyro noise, each axis
        imu_accel_std     [m/s^2] gaussian accelerometer noise, each axis
        imu_gyro_bias     [rad/s] constant gyro bias, each axis (sign random per axis, per run)
-       imu_accel_bias    [m/s^2] constant accelerometer bias, each axis (sign random per axis, per run) -->
+       imu_accel_bias    [m/s^2] constant accelerometer bias, each axis (sign random per axis, per run)
+       ref_sonar_max_range   [m] range of the two reference Ping1Ds
+       ref_sonar_half_angle  [rad] half their beam width -->
   <xacro:property name="sonar_max_range" value="$(arg sonar_max_range)"/>
 
   <link name="base_link">
@@ -80,6 +82,19 @@
   <xacro:ping1d name="sonar_down" parent="base_link" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
+  </xacro:ping1d>
+
+  <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one back
+       along x, one left along y, above the planar ring. Nearly massless so they
+       do not change how the robot floats or moves: assume it is re-ballasted. -->
+  <xacro:ping1d name="sonar_ref_back" parent="base_link" max_range="$(arg ref_sonar_max_range)"
+                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
+    <origin xyz="${-sonar_h} 0 -0.2" rpy="0 0 ${pi}"/>
+  </xacro:ping1d>
+
+  <xacro:ping1d name="sonar_ref_left" parent="base_link" max_range="$(arg ref_sonar_max_range)"
+                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
+    <origin xyz="0 ${sonar_h} -0.2" rpy="0 0 ${pi/2}"/>
   </xacro:ping1d>
 
   <xacro:mti_imu parent="base_link" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"

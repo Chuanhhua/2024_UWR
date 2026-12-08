@@ -22,7 +22,8 @@ from rclpy.node import Node
 from sensor_msgs.msg import LaserScan, Range
 
 DEFAULT_SONARS = ['sonar_front', 'sonar_back', 'sonar_front_left', 'sonar_front_right',
-                  'sonar_back_left', 'sonar_back_right', 'sonar_down']
+                  'sonar_back_left', 'sonar_back_right', 'sonar_down',
+                  'sonar_ref_back', 'sonar_ref_left']
 
 
 class ScanToRange(Node):
@@ -34,7 +35,9 @@ class ScanToRange(Node):
         names = self.declare_parameter('sonars', DEFAULT_SONARS).value
         self.dropout = self.declare_parameter('sonar_dropout', 0.0).value
         self.outlier = self.declare_parameter('sonar_outlier', 0.0).value
-        self.rng = random.Random(self.declare_parameter('sonar_seed', 0).value)
+        seed = self.declare_parameter('sonar_seed', 0).value
+        self.rng = random.Random(seed)
+        self.ref_rng = random.Random(seed + 1)   # reference sonars draw apart, so the others' bad readings repeat as before
         self.get_logger().info(f'sonar dropout {self.dropout:.3f}, outlier {self.outlier:.3f}')
         self.pubs = {}
         for name in names:
@@ -53,11 +56,12 @@ class ScanToRange(Node):
         out.min_range = scan.range_min
         out.max_range = scan.range_max
         out.range = min(hits) if hits else math.inf                      # true reading: the nearest echo, or +inf if no ray hit
-        u = self.rng.random()                                            # one random number in [0, 1) per reading decides its fate:
+        rng = self.ref_rng if name.startswith('sonar_ref') else self.rng
+        u = rng.random()                                                 # one random number in [0, 1) per reading decides its fate:
         if u < self.dropout:                                             #   u in [0, dropout): dropout
             out.range = math.inf                                         #     no echo; the EKF skips it
         elif u < self.dropout + self.outlier:                            #   u in [dropout, dropout + outlier): outlier
-            out.range = self.rng.uniform(scan.range_min, scan.range_max) #     true range replaced by a random one anywhere in min..max
+            out.range = rng.uniform(scan.range_min, scan.range_max) #     true range replaced by a random one anywhere in min..max
                                                                          #   otherwise the true reading is kept
         self.pubs[name].publish(out)
 

@@ -4,7 +4,7 @@
   <xacro:macro name="ping1d" params="name parent *origin
                                     topic:=''
                                     half_angle:=0.1745 max_range:=30.0 rate:=20
-                                    noise_std:=0.01">
+                                    noise_std:=0.01 mass:=0.15">
 
     <joint name="${name}_joint" type="fixed">
       <parent link="${parent}"/>
@@ -20,7 +20,7 @@
         <material name="black"/>
       </visual>
       <!-- no <collision>: it would add buoyant volume and could block other beams -->
-      <xacro:cylinder_inertia m="0.15" r="0.025" h="0.07"/>
+      <xacro:cylinder_inertia m="${mass}" r="0.025" h="0.07"/>
     </link>                                    
 
     <gazebo reference="${name}_link">

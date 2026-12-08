@@ -44,6 +44,9 @@ def make_sim(context):
                  f" sonar_noise_std:={noise['sonar_std']}"
                  f" imu_gyro_std:={noise['imu_gyro_std']} imu_accel_std:={noise['imu_accel_std']}"
                  f" imu_gyro_bias:={noise['imu_gyro_bias']} imu_accel_bias:={noise['imu_accel_bias']}")
+    if 'ref_sonar_max_range' in cfg:      # reference Ping1Ds (7-sonar robot)
+        xacro_cmd += (f" ref_sonar_max_range:={cfg['ref_sonar_max_range']}"
+                      f" ref_sonar_half_angle:={cfg['ref_sonar_half_angle']}")
     robot_description = ParameterValue(Command(xacro_cmd), value_type=str)
 
     spawn = cfg['spawn']

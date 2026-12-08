@@ -6,7 +6,7 @@
 use_sideslip (default false): assume the robot does not move sideways.
 
 Every launch is recorded: bag_recorder records the EKF output, ground truth,
-IMU, sonars, TF and clock from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
+IMU, sonars, the reference position (/pose_ref), TF and clock from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
 closes the bag, so each launch is one bag (runs restarted with reset-run share it).
 
 Settings come from two files:
@@ -57,6 +57,14 @@ def generate_launch_description():
         output="screen",
         parameters=[params_file, from_sim, {"use_sideslip": use_sideslip}],
     )
+    # position from the two extra Ping1Ds, independent of the EKF
+    reference = Node(
+        package="kalman_filter",
+        executable="pool_reference",
+        output="screen",
+        parameters=[{"init_psi": from_sim["init_psi"], "use_sim_time": True,
+                     "ref_beam_half_angle": float(sim["ref_sonar_half_angle"])}],
+    )
     recorder = Node(
         package="kalman_filter",
         executable="bag_recorder",
@@ -69,6 +77,7 @@ def generate_launch_description():
                     "/ekf_planar/odom",
                     "/ekf_planar/sonar_diagnostics",
                     "/pose_topic_gt",
+                    "/pose_ref",
                     "/imu/data",
                     "/tf",
                     "/tf_static",
@@ -82,4 +91,4 @@ def generate_launch_description():
     argument = DeclareLaunchArgument(
         "use_sideslip", default_value="false",
         description="true: apply the no-sideslip update; false: skip it, for a robot that strafes")
-    return LaunchDescription([argument, ekf_planar_node, recorder])
+    return LaunchDescription([argument, ekf_planar_node, reference, recorder])
