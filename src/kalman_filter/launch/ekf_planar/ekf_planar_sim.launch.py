@@ -1,6 +1,9 @@
 """Planar EKF on the Gazebo sim (7-sonar robot), with uwr_gazebo sim.launch.py config:=gazebo_7sonar:
 
   ros2 launch kalman_filter ekf_planar_sim.launch.py
+  ros2 launch kalman_filter ekf_planar_sim.launch.py use_sideslip:=true    # for a robot that only moves forward (zigzag_driver yaw:=true)
+
+use_sideslip (default false): assume the robot does not move sideways.
 
 Every launch is recorded: bag_recorder records the EKF output, ground truth,
 IMU, sonars, TF and clock from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
@@ -17,7 +20,10 @@ import os
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -42,13 +48,14 @@ def generate_launch_description():
         "max_range": float(sim["sonar_max_range"]),
         "use_sim_time": True,
     }
+    use_sideslip = ParameterValue(LaunchConfiguration("use_sideslip"), value_type=bool)
 
     ekf_planar_node = Node(
         package="kalman_filter",
         executable="ekf_planar_node",
         name="ekf_planar",
         output="screen",
-        parameters=[params_file, from_sim],
+        parameters=[params_file, from_sim, {"use_sideslip": use_sideslip}],
     )
     recorder = Node(
         package="kalman_filter",
@@ -72,4 +79,7 @@ def generate_launch_description():
             }
         ],
     )
-    return LaunchDescription([ekf_planar_node, recorder])
+    argument = DeclareLaunchArgument(
+        "use_sideslip", default_value="false",
+        description="true: apply the no-sideslip update; false: skip it, for a robot that strafes")
+    return LaunchDescription([argument, ekf_planar_node, recorder])

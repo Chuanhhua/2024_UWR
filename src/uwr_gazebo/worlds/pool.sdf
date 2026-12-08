@@ -29,7 +29,7 @@
       <ambient_light>0.4 0.4 0.4</ambient_light>
       <background_color>0.8 0.8 0.8</background_color>
       <!-- behind the bottom wall, looking up the pool (+y) at its centre -->
-      <camera_pose>2.5 4.5 5 0 1.0 1.5708</camera_pose>
+      <camera_pose>2.5 -2.5 5 0 1.0 1.5708</camera_pose>
     </plugin>
 
     <!-- Plugins that add functionality to the scene -->

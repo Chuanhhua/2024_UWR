@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the 7-sonar robot through the zig-zag-with-yaw run along the left wall.
+"""Drive the 7-sonar robot through the zig-zag run along the left wall, with or without yaw.
 
 Pushes the robot with real forces (ApplyLinkWrench, bridged by the bridge list
 in uwr_gazebo config/gazebo_7sonar.yaml), so the simulated IMU sees the true accelerations. It
@@ -15,6 +15,15 @@ wall, heading psi from +x (90 deg = straight up the pool).
   yaw -90 deg
   ... repeat for `legs` legs, then stop.
 
+That is the run with yaw:=true. By default (yaw:=false) the robot follows the
+same zig-zag but never turns: it holds the heading it starts with and thrusts
+forward and sideways to move along 45 and 135 deg in turn, with no turn between
+the legs (the first leg is always "out"). From a 45 deg start the "out" legs
+are pure forward motion and the "in" legs pure sideways motion; from 90 deg
+(the sim config's spawn) every leg is part forward, part sideways.
+
+  ros2 run uwr_gazebo zigzag_driver --ros-args -p use_sim_time:=true [-p yaw:=true]
+
 Legs are timed, not driven to a waypoint, like the real robot driving on its
 IMU heading without knowing its position: each leg ramps up at accel, cruises
 at speed and ramps down to stop exactly at leg_time, all through the water. So
@@ -27,9 +36,10 @@ Gazebo's persistent wrenches add up, so each tick sends only the change in
 wrench; the stack is cleared while the robot is stopped between phases.
 
 Speed and yaw rate follow ramped profiles, and every leg ends in a smooth stop.
-Start the robot near the left wall facing 45 deg (the sim config's spawn); in
-still water a leg covers speed * (leg_time - speed / accel) (default 2.25 m,
-1.6 m across and up the pool), so the default 6 legs go ~9.5 m up the pool.
+Start the robot near the left wall. For yaw:=true, start it facing 45 deg: the
+first leg does not stop to turn onto its heading. In still water a leg covers
+speed * (leg_time - speed / accel) (2.75 m with the sim config, 1.9 m across and
+up the pool), so its 4 legs go ~7.8 m up the pool.
 
 Water current: the water moves at a velocity in the pool frame, so the drag
 force is drag * (current - robot velocity). The driver controls the robot's
@@ -45,9 +55,9 @@ the robot's frame, added to the current. It wanders smoothly (an
 Ornstein-Uhlenbeck process: std sway_noise, correlation time sway_noise_tau),
 like turbulence or a tether tugging, and the driver does not correct it.
 
-Settings: the zigzag_driver: section of uwr_gazebo config/gazebo_7sonar.yaml
-(legs, leg_time, speed, the disturbances and their seed). The driver has no
-ROS parameters of its own (only use_sim_time); edit the yaml to change a run.
+Settings: the ROS parameter yaw (above), and the zigzag_driver: section of
+uwr_gazebo config/gazebo_7sonar.yaml (legs, leg_time, speed, the disturbances
+and their seed); edit the yaml to change those.
 That section also holds the motion profile, the safety stop, the pool size and
 the robot model for the feed-forward (keep those matched to the world and URDF).
 """
@@ -95,6 +105,9 @@ class ZigZag(Node):
         with open(os.path.join(get_package_share_directory('uwr_gazebo'), 'config', CONFIG + '.yaml')) as f:
             cfg = yaml.safe_load(f)['zigzag_driver']
 
+        # ROS parameter; true: turn to face each leg, false: hold the start heading
+        self.yaw = self.declare_parameter('yaw', False).value
+
         # --- settings, from the yaml's zigzag_driver: section ---
         self.n_legs = int(cfg['legs'])
         self.leg_time = float(cfg['leg_time'])
@@ -118,7 +131,8 @@ class ZigZag(Node):
         self.prev = None
         self.vel = (0.0, 0.0, 0.0)        # body (u, v, r), from differencing the truth
         self.phase = 'wait'
-        self.heading = math.radians(45)
+        self.heading = math.radians(45)   # direction of the current leg, pool frame
+        self.hold = None                  # heading kept for the whole run (no-yaw only)
         self.v = self.w = 0.0             # speed / yaw-rate setpoints
         self.legs = 0
         self.leg_start = None             # time the current leg started [s]
@@ -170,15 +184,15 @@ class ZigZag(Node):
         self.clear.publish(ENTITY)
         self.applied = (0.0, 0.0, 0.0)
 
-    def control(self, u_d, a_d, v_d, r_d):
-        """Thrust to hit body velocity (u_d, v_d) through the water and yaw rate r_d."""
+    def control(self, u_d, au_d, v_d, av_d, r_d):
+        """Thrust to hit body velocity (u_d, v_d), accelerating at (au_d, av_d), through the water and yaw rate r_d."""
         u, v, r = self.vel
         psi = self.pose[3]
         c, s = math.cos(psi), math.sin(psi)
         u -= c * self.current[0] + s * self.current[1]      # velocity relative to the water
         v -= -s * self.current[0] + c * self.current[1]
-        fu = self.drag * u_d + self.mass * a_d + self.kv * (u_d - u)
-        fv = self.drag * v_d + self.kv * (v_d - v)
+        fu = self.drag * u_d + self.mass * au_d + self.kv * (u_d - u)
+        fv = self.drag * v_d + self.mass * av_d + self.kv * (v_d - v)
         tz = self.yaw_drag * r_d + self.kw * (r_d - r)
         self.push(fu, fv, tz)
 
@@ -207,10 +221,15 @@ class ZigZag(Node):
 
         if self.phase == 'wait':
             self.get_logger().info(
+                f'{"yaw" if self.yaw else "no-yaw"} run, '
                 f'start at pool ({x:.2f}, {y:.2f}), heading {math.degrees(psi):.0f} deg; '
                 f'{self.n_legs} legs of {self.leg_time} s at {self.speed} m/s; '
                 f'current +- {self.cur_std} m/s (tau {self.cur_tau} s), sway noise {self.sway_std} m/s')
-            self.heading = math.radians(45) if math.cos(psi) > 0 else math.radians(135)
+            if self.yaw:
+                self.heading = math.radians(45) if math.cos(psi) > 0 else math.radians(135)
+            else:
+                self.hold = psi
+                self.heading = math.radians(45)
             self.phase = 'leg'
             self.leg_start = now
 
@@ -228,8 +247,11 @@ class ZigZag(Node):
             v_new = max(0.0, min(self.speed, self.v + self.accel * dt, self.accel * (self.leg_time - elapsed)))
             a_d = (v_new - self.v) / dt
             self.v = v_new
-            r_d = max(-self.yaw_rate, min(self.yaw_rate, 1.5 * wrap(self.heading - psi)))  # hold the heading
-            self.control(self.v, a_d, 0.0, r_d)
+            face = self.heading if self.yaw else self.hold
+            r_d = max(-self.yaw_rate, min(self.yaw_rate, 1.5 * wrap(face - psi)))  # hold the heading
+            rel = 0.0 if self.yaw else wrap(self.heading - psi)     # leg direction in the body frame
+            c, s = math.cos(rel), math.sin(rel)
+            self.control(c * self.v, c * a_d, s * self.v, s * a_d, r_d)
             if elapsed >= self.leg_time:
                 self.legs += 1
                 self.v = 0.0
@@ -239,13 +261,18 @@ class ZigZag(Node):
                     self.phase = 'done'
                     self.get_logger().info(f'{self.legs} legs done, stopping')
                     return
-                self.target = self.heading + (math.radians(90) if out else -math.radians(90))
-                self.phase = 'turn'
+                next_heading = self.heading + (math.radians(90) if out else -math.radians(90))
+                if self.yaw:
+                    self.target = next_heading
+                    self.phase = 'turn'
+                else:                       # no turn: straight into the next leg
+                    self.heading = wrap(next_heading)
+                    self.leg_start = now
 
         elif self.phase == 'turn':
             err = wrap(self.target - psi)
             self.w = ramp(self.w, self.yaw_rate, abs(err), self.yaw_accel, dt, math.copysign(1.0, err))
-            self.control(0.0, 0.0, 0.0, self.w)
+            self.control(0.0, 0.0, 0.0, 0.0, self.w)
             if abs(err) < math.radians(0.5):
                 self.w = 0.0
                 self.reset_wrench()

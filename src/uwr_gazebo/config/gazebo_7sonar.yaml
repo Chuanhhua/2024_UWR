@@ -6,14 +6,14 @@
 # Not ROS parameters: the launch files read this file to decide what to start.
 
 robot: uwr_7sonar.urdf.xacro       # robot model, in uwr_description/urdf
-sonar_max_range: 5.0               # farthest echo every sonar reports [m] (5 = generic sonar, 30 = Ping1D); also the EKF's max_range
+sonar_max_range: 6.0               # farthest echo every sonar reports [m] (the real robot has no long-range Ping1D); also the EKF's max_range
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 
 spawn:                             # spawn pose (world = pool frame, origin at the left / bottom wall corner); also the EKF's start pose
-  x: 1.5                           # across the pool, from the left wall [m] (the zig-zag start)
-  y: 8.0                           # along the pool, from the bottom wall [m]
-  yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
-
+  x: 0.5                           # across the pool, from the left wall [m] (the zig-zag start)
+  y: 0.5                           # along the pool, from the bottom wall [m]
+  # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
+  yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
 noise:                             # sensor noise and bad sonar readings added by the sim; keep the EKF's own sigmas at or above the stds
   sonar_std: 0.01                  # sonar range noise, std [m], on every sonar ray
   imu_gyro_std: 0.0012             # IMU gyro noise, std [rad/s], each axis
@@ -24,14 +24,14 @@ noise:                             # sensor noise and bad sonar readings added b
   sonar_outlier: 0.02              # probability a sonar reading is a spurious echo (random range, min to max)
   sonar_seed: 0                    # random seed for the dropouts and outliers, so a run can be repeated
 
-zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; it has no ROS parameters of its own)
-  legs: 4                          # number of legs, alternating 45 / 135 deg with a 90 deg turn between them
-  leg_time: 8.0                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 2.25 m
-  speed: 0.5                       # forward speed through the water [m/s]
-  accel: 0.2                       # forward acceleration and deceleration along a leg [m/s^2]
+zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its only ROS parameter of its own is yaw)
+  legs: 4                          # number of legs, alternating 45 / 135 deg, with a 90 deg turn between them if run with yaw:=true
+  leg_time: 8.0                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 2.75 m
+  speed: 0.5                       # speed along the leg, through the water [m/s]
+  accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
   yaw_rate: 45.0                   # turn rate [deg/s]
   yaw_accel: 60.0                  # turn rate ramp [deg/s^2]
-  wall_margin: 0.5                 # safety stop: end the run when the robot centre is this close to a wall [m]
+  wall_margin: 0.1                 # safety stop: end the run when the robot centre is this close to a wall [m]
   pool_width: 15.0                 # pool size across, for the safety stop [m] (match the Gazebo world)
   pool_length: 25.0                # pool size along, for the safety stop [m] (match the Gazebo world)
   mass: 2.9                        # feed-forward robot mass [kg] (match uwr_7sonar.urdf.xacro)

@@ -22,7 +22,7 @@
     output_z: 0.0                    # z of the published pose [m]: this EKF does not estimate depth
 
     beam_half_angle: 0.1745          # half the sonar beam cone width [rad] (0.1745 = 10 deg, as in ping1d.xacro)
-    min_range: 0.3                   # shortest range the sonar can measure [m]; closer predictions are skipped
+    min_range: 0.1                   # shortest range the sonar can measure [m]; closer predictions are skipped
     sonar_sigma: 0.01                # sonar range noise, std [m] (the sim adds 1 cm)
     sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption); at least the sim's sway_noise and current_noise combined (sqrt(0.05^2 + 0.05^2) = 0.071 with uwr_gazebo config/gazebo_7sonar.yaml), or the EKF over-trusts it and loses its heading
     max_incidence: 0.873             # most oblique beam-to-wall angle still trusted [rad] (0.873 = 50 deg)

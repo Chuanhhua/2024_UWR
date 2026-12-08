@@ -1,7 +1,7 @@
 // ROS 2 wrapper around EkfPlanar.
 //
 // Inputs
-//   imu_topic   (sensor_msgs/Imu)              predict + no-sideslip update; a gap longer
+//   imu_topic   (sensor_msgs/Imu)              predict + no-sideslip update (if use_sideslip); a gap longer
 //                                              than max_imu_gap is bridged at constant velocity
 //   range_topics (sensor_msgs/Range, one per sonar), or if that is empty
 //   sonar_topic (sonar_msgs/ThreeSonarDepth)   one range update per configured sonar
@@ -124,6 +124,8 @@ public:
     min_confidence_ = declare_parameter("min_confidence", 50.0);
     tilt_compensate_ = declare_parameter("tilt_compensate", true);
     max_imu_gap_ = declare_parameter("max_imu_gap", 0.5);
+    // false: skip the no-sideslip update, for a robot that moves sideways (strafes)
+    use_sideslip_ = declare_parameter("use_sideslip", true);
 
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("~/odom", 10);
     sonar_diagnostics_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("~/sonar_diagnostics", 10);
@@ -189,9 +191,9 @@ public:
     stats_timer_ = create_wall_timer(std::chrono::seconds(5), [this]
                                      { log_stats(); });
 
-    RCLCPP_INFO(get_logger(), "EKF started at pool (%.2f, %.2f), heading %.1f deg, %zu sonars",
+    RCLCPP_INFO(get_logger(), "EKF started at pool (%.2f, %.2f), heading %.1f deg, %zu sonars, no-sideslip update %s",
                 x0(EkfPlanar::PX), x0(EkfPlanar::PY), x0(EkfPlanar::PSI) * 180 / M_PI,
-                ekf_.params().sonars.size());
+                ekf_.params().sonars.size(), use_sideslip_ ? "on" : "off");
   }
 
 private:
@@ -384,7 +386,10 @@ private:
     {
       ekf_.predict(accel - accel_bias_, msg.angular_velocity.z, dt);
     }
-    ekf_.update_no_sideslip();
+    if (use_sideslip_)
+    {
+      ekf_.update_no_sideslip();
+    }
     publish(stamp);
   }
 
@@ -539,7 +544,7 @@ private:
   // ----- parameters -----
   std::string frame_id_, child_frame_id_;
   double origin_x_ = 0, origin_y_ = 0, out_z_ = 0;
-  bool publish_tf_ = true, tilt_compensate_ = true;
+  bool publish_tf_ = true, tilt_compensate_ = true, use_sideslip_ = true;
   double min_confidence_ = 50, max_imu_gap_ = 0.5;
 
   // ----- IMU timing -----
