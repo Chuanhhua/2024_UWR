@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Same robot as uwr_3sonar.urdf.xacro, with the real sonar layout used by the
      planar EKF (see kalman_filter/test/test_ekf_planar.cpp):
-       six planar sonars 0.30 m below base_link: front, back, and one at each
+       six planar sonars 0.30 m below base_link_gt: front, back, and one at each
        corner of the 0.30 m square pointing outwards at +-45 / +-135 deg,
        plus one pointing down. -->
 <robot name="uwr" xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -17,7 +17,7 @@
   <xacro:property name="mass" value="${0.5 * 1000 * L * W * H - 0.5}"/>
 
   <xacro:property name="sonar_h" value="0.15"/>   <!-- half the square: sonar offset from centre (m) -->
-  <xacro:property name="sonar_z" value="-0.3"/>   <!-- sonars below base_link (m) -->
+  <xacro:property name="sonar_z" value="-0.3"/>   <!-- sonars below base_link_gt (m) -->
 
   <!-- Required xacro args, no defaults: uwr_gazebo sim.launch.py passes them from
        config/gazebo_7sonar.yaml, the only place they are set (a missing one fails
@@ -32,7 +32,7 @@
        ref_sonar_half_angle  [rad] half their beam width -->
   <xacro:property name="sonar_max_range" value="$(arg sonar_max_range)"/>
 
-  <link name="base_link">
+  <link name="base_link_gt">
     <visual>
       <geometry>
         <box size="${L} ${W} ${H}"/>
@@ -48,38 +48,38 @@
   </link>
 
   <!-- planar sonars: name, x, y, yaw. Order matches the EKF's sonar index. -->
-  <xacro:ping1d name="sonar_front" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_front" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} 0 ${sonar_z}" rpy="0 0 0"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_back" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_back" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} 0 ${sonar_z}" rpy="0 0 ${pi}"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_front_left" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_front_left" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} ${sonar_h} ${sonar_z}" rpy="0 0 ${pi/4}"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_front_right" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_front_right" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} ${-sonar_h} ${sonar_z}" rpy="0 0 ${-pi/4}"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_back_left" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_back_left" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} ${sonar_h} ${sonar_z}" rpy="0 0 ${3*pi/4}"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_back_right" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_back_right" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} ${-sonar_h} ${sonar_z}" rpy="0 0 ${-3*pi/4}"/>
   </xacro:ping1d>
 
   <!-- downward: not used by the planar EKF -->
-  <xacro:ping1d name="sonar_down" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_down" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
   </xacro:ping1d>
@@ -87,17 +87,17 @@
   <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one back
        along x, one left along y, above the planar ring. Nearly massless so they
        do not change how the robot floats or moves: assume it is re-ballasted. -->
-  <xacro:ping1d name="sonar_ref_back" parent="base_link" max_range="$(arg ref_sonar_max_range)"
+  <xacro:ping1d name="sonar_ref_back" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                 half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
     <origin xyz="${-sonar_h} 0 -0.2" rpy="0 0 ${pi}"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_ref_left" parent="base_link" max_range="$(arg ref_sonar_max_range)"
+  <xacro:ping1d name="sonar_ref_left" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                 half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
     <origin xyz="0 ${sonar_h} -0.2" rpy="0 0 ${pi/2}"/>
   </xacro:ping1d>
 
-  <xacro:mti_imu parent="base_link" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
+  <xacro:mti_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
                  gyro_bias="$(arg imu_gyro_bias)" accel_bias="$(arg imu_accel_bias)">
     <origin xyz="0 0 0.035" rpy="0 0 0"/>
   </xacro:mti_imu>
@@ -106,7 +106,7 @@
       xU/yV/zW for movement (N per m/s), kP/mQ/nR for rotation. 0 = off. -->
   <gazebo>
     <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
-      <link_name>base_link</link_name>
+      <link_name>base_link_gt</link_name>
       <xDotU>0</xDotU><yDotV>0</yDotV><zDotW>0</zDotW>
       <kDotP>0</kDotP><mDotQ>0</mDotQ><nDotR>0</nDotR>
       <xUabsU>0</xUabsU><yVabsV>0</yVabsV><zWabsW>0</zWabsW>
@@ -121,7 +121,7 @@
     <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
       <dimensions>3</dimensions>
       <odom_frame>world</odom_frame>
-      <robot_base_frame>base_link</robot_base_frame>
+      <robot_base_frame>base_link_gt</robot_base_frame>
       <odom_publish_frequency>50</odom_publish_frequency>
       <odom_topic>/model/uwr/odometry</odom_topic>
       <tf_topic>/model/uwr/pose</tf_topic>

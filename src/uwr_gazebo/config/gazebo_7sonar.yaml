@@ -12,7 +12,7 @@ ref_sonar_half_angle: 0.2618       # half their beam width [rad] (0.2618 = 15 de
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 
 spawn:                             # spawn pose (world = pool frame, origin at the left / bottom wall corner); also the EKF's start pose
-  x: 0.5                           # across the pool, from the left wall [m] (the zig-zag start)
+  x: 2.0                           # across the pool, from the left wall [m] (the zig-zag start)
   y: 0.5                           # along the pool, from the bottom wall [m]
   # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
   yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
@@ -132,7 +132,13 @@ bridge:                            # ROS-Gazebo bridge (parameter_bridge format;
     gz_type_name: gz.msgs.Pose_V
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /pose_topic_gt
+  - ros_topic_name: /sim/pose_true   # the true pose for zigzag_driver to steer by, whatever publishes /pose_topic_gt
+    gz_topic_name: /model/uwr/odometry
+    ros_type_name: nav_msgs/msg/Odometry
+    gz_type_name: gz.msgs.Odometry
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /pose_topic_gt   # ground truth for the analysis; left out with publish_gt:=false
     gz_topic_name: /model/uwr/odometry
     ros_type_name: nav_msgs/msg/Odometry
     gz_type_name: gz.msgs.Odometry

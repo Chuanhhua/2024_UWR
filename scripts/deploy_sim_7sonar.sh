@@ -9,14 +9,16 @@
 #            its heading, set yaw:=true to turn at each vertex instead
 #   debug 2  pixi run reset-run: robot back to its spawn pose and EKF reset, for a
 #            new run without restarting anything (then rerun the driver)
+# Ground truth (/pose_topic_gt) is the sonar reference. For Gazebo's instead, set
+# publish_gt:=true (sim) and ref_publish_gt:=false (kf); needed with yaw:=true.
 # Start sim, then kf, then the driver.
 # Run from a normal terminal (not pixi):
 #   scripts/deploy_sim_7sonar.sh [session-name]   (default: uwr-sim-7sonar)
 # Ctrl+q inside the session stops everything cleanly.
 SESSION="${1:-uwr-sim-7sonar}"
 declare -A PREFILL=(
-    [sim]="ros2 launch uwr_gazebo sim.launch.py config:=gazebo_7sonar"
-    [kf]="ros2 launch kalman_filter ekf_planar_sim.launch.py use_sideslip:=false"
+    [sim]="ros2 launch uwr_gazebo sim.launch.py config:=gazebo_7sonar publish_gt:=false"
+    [kf]="ros2 launch kalman_filter ekf_planar_sim.launch.py use_sideslip:=false ref_publish_gt:=true"
     ["debug 1"]="ros2 run uwr_gazebo zigzag_driver --ros-args -p use_sim_time:=true -p yaw:=false"
     ["debug 2"]="pixi run reset-run"
 )

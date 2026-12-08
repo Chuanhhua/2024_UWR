@@ -21,7 +21,7 @@
   <xacro:property name="H" value="0.05"/>    <!-- height along z (m) -->
   <xacro:property name="mass" value="${0.5 * 1000 * L * W * H - 0.5}"/> 
 
-  <link name="base_link">
+  <link name="base_link_gt">
     <visual>
       <geometry>
         <box size="${L} ${W} ${H}"/>
@@ -36,22 +36,22 @@
    <xacro:box_inertia m="${mass}" x="${L}" y="${W}" z="${H}"/>
   </link>
 
-  <xacro:ping1d name="sonar_surge" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_surge" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 -1" rpy="0 0 0"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_sway" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_sway" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 -1" rpy="0 0 ${pi/2}"/>
   </xacro:ping1d>
 
-  <xacro:ping1d name="sonar_heave" parent="base_link" max_range="${sonar_max_range}"
+  <xacro:ping1d name="sonar_heave" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 -1" rpy="0 ${pi/2} 0"/>
   </xacro:ping1d>
 
-  <xacro:mti_imu parent="base_link" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
+  <xacro:mti_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
                  gyro_bias="$(arg imu_gyro_bias)" accel_bias="$(arg imu_accel_bias)">
     <origin xyz="0 0 0.035" rpy="0 0 0"/>
   </xacro:mti_imu>
@@ -60,7 +60,7 @@
       xU/yV/zW for movement (N per m/s), kP/mQ/nR for rotation. 0 = off. -->
   <gazebo>
     <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
-      <link_name>base_link</link_name>
+      <link_name>base_link_gt</link_name>
       <xDotU>0</xDotU><yDotV>0</yDotV><zDotW>0</zDotW>
       <kDotP>0</kDotP><mDotQ>0</mDotQ><nDotR>0</nDotR>
       <xUabsU>0</xUabsU><yVabsV>0</yVabsV><zWabsW>0</zWabsW>
@@ -75,7 +75,7 @@
     <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
       <dimensions>3</dimensions>
       <odom_frame>world</odom_frame>
-      <robot_base_frame>base_link</robot_base_frame>
+      <robot_base_frame>base_link_gt</robot_base_frame>
       <odom_publish_frequency>50</odom_publish_frequency>
       <odom_topic>/model/uwr/odometry</odom_topic>
       <tf_topic>/model/uwr/pose</tf_topic>

@@ -5,7 +5,8 @@ noise, start pose, TF) comes from kalman_filter/config/ekf_planar/ekf_real_7sona
 
 pool_reference also starts: with two extra Ping1Ds published as
 /sonar/sonar_ref_back/range and /sonar/sonar_ref_left/range (sensor_msgs/Range),
-it publishes the measured position on /pose_ref.
+it publishes the measured position on /pose_ref and, as the ground truth the
+analysis reads, on /pose_topic_gt (ref_publish_gt:=false turns that one off).
 
 Start the sonar and IMU drivers separately. The EKF
 publishes /ekf_planar/odom, /ekf_planar/sonar_diagnostics and TF world -> base_link.
@@ -19,7 +20,10 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -43,7 +47,9 @@ def generate_launch_description():
         package="kalman_filter",
         executable="pool_reference",
         output="screen",
-        parameters=[params_file, {"use_sim_time": False}],
+        parameters=[params_file, {
+            "use_sim_time": False,
+            "publish_gt": ParameterValue(LaunchConfiguration("ref_publish_gt"), value_type=bool)}],
     )
 
     recorder = Node(
@@ -57,6 +63,7 @@ def generate_launch_description():
                 "topics": [
                     "/ekf_planar/odom",
                     "/pose_ref",
+                    "/pose_topic_gt",
                     "/ekf_planar/sonar_diagnostics",
                     "/imu/data",
                     "/tf",
@@ -67,4 +74,7 @@ def generate_launch_description():
         ],
     )
 
-    return LaunchDescription([ekf_planar_node, reference, recorder])
+    argument = DeclareLaunchArgument(
+        "ref_publish_gt", default_value="true",
+        description="true: publish the sonar reference on /pose_topic_gt as ground truth")
+    return LaunchDescription([argument, ekf_planar_node, reference, recorder])

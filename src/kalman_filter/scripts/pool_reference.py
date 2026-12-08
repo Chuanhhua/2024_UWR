@@ -10,6 +10,8 @@ is independent of it.
   in:  ref_range_topics (sensor_msgs/Range)  back sonar, left sonar
        imu_topic        (sensor_msgs/Imu)    orientation, for the heading
   out: /pose_ref        (nav_msgs/Odometry)  x, y, heading in the pool frame
+       /pose_topic_gt   the same message, only with publish_gt:=true: use the
+                        reference as ground truth for the analysis
 
 Heading: init_psi plus how far the IMU's yaw has turned since the first sample,
 so start this node with the robot placed at init_psi.
@@ -106,12 +108,21 @@ class PoolReference(Node):
         self.recent = [deque(maxlen=OUTLIER_WINDOW) for _ in topics]
         self.latest = [(None, -math.inf)] * len(topics)   # accepted range, time
 
-        self.pub = self.create_publisher(Odometry, '/pose_ref', 10)
+        self.pubs = [self.create_publisher(Odometry, '/pose_ref', 10)]
+        if self.declare_parameter('publish_gt', False).value:
+            self.pubs.append(self.create_publisher(Odometry, '/pose_topic_gt', 10))
+            self.create_timer(5.0, self.check_gt_publishers)
         self.create_subscription(Imu, self.declare_parameter('imu_topic', '/imu/data').value,
                                  self.on_imu, qos_profile_sensor_data)
         for i, topic in enumerate(topics):
             self.create_subscription(Range, topic, lambda msg, i=i: self.on_range(i, msg),
                                      qos_profile_sensor_data)
+
+    def check_gt_publishers(self):
+        """Complain if something else (the Gazebo bridge) is publishing ground truth too."""
+        if self.count_publishers('/pose_topic_gt') > 1:
+            self.get_logger().error('/pose_topic_gt has another publisher, so the two are mixed; '
+                                    'start the sim with publish_gt:=false')
 
     def on_imu(self, msg):
         """Turn the IMU orientation into a pool heading."""
@@ -142,7 +153,8 @@ class PoolReference(Node):
         out.pose.pose.position.x, out.pose.pose.position.y = xy
         out.pose.pose.orientation.z = math.sin(self.psi / 2)
         out.pose.pose.orientation.w = math.cos(self.psi / 2)
-        self.pub.publish(out)
+        for pub in self.pubs:
+            pub.publish(out)
 
 
 def main():

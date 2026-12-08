@@ -4,6 +4,12 @@
   ros2 launch kalman_filter ekf_planar_sim.launch.py use_sideslip:=true    # for a robot that only moves forward (zigzag_driver yaw:=true)
 
 use_sideslip (default false): assume the robot does not move sideways.
+ref_publish_gt (default true): publish the sonar reference on /pose_topic_gt, the
+ground truth the analysis reads. For Gazebo's truth there instead, switch both:
+  ros2 launch uwr_gazebo sim.launch.py publish_gt:=true
+  ros2 launch kalman_filter ekf_planar_sim.launch.py ref_publish_gt:=false
+The reference needs the heading within 15 deg of 0 / 90 / 180 / 270, so use Gazebo's
+truth for zigzag_driver yaw:=true (45 / 135 deg legs).
 
 Every launch is recorded: bag_recorder records the EKF output, ground truth,
 IMU, sonars, the reference position (/pose_ref), TF and clock from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
@@ -63,6 +69,7 @@ def generate_launch_description():
         executable="pool_reference",
         output="screen",
         parameters=[{"init_psi": from_sim["init_psi"], "use_sim_time": True,
+                     "publish_gt": ParameterValue(LaunchConfiguration("ref_publish_gt"), value_type=bool),
                      "ref_beam_half_angle": float(sim["ref_sonar_half_angle"])}],
     )
     recorder = Node(
@@ -91,4 +98,7 @@ def generate_launch_description():
     argument = DeclareLaunchArgument(
         "use_sideslip", default_value="false",
         description="true: apply the no-sideslip update; false: skip it, for a robot that strafes")
-    return LaunchDescription([argument, ekf_planar_node, reference, recorder])
+    gt_argument = DeclareLaunchArgument(
+        "ref_publish_gt", default_value="true",
+        description="true: publish the sonar reference on /pose_topic_gt; false needs sim publish_gt:=true")
+    return LaunchDescription([argument, gt_argument, ekf_planar_node, reference, recorder])

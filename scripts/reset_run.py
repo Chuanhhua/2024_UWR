@@ -46,7 +46,7 @@ def main():
 
     # 1. no forces left from the driver, then let the water drag stop the robot
     ok, out = run(['gz', 'topic', '-t', f'/world/{WORLD}/wrench/clear', '-m', 'gz.msgs.Entity',
-                   '-p', f'name: "{ROBOT}::base_link", type: LINK'])
+                   '-p', f'name: "{ROBOT}::base_link_gt", type: LINK'])
     if not ok:
         sys.exit(f'could not clear the forces (is the sim running?): {out}')
     time.sleep(1.5)

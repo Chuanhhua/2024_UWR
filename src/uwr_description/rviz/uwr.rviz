@@ -67,7 +67,7 @@ Visualization Manager:
         Expand Link Details: false
         Expand Tree: false
         Link Tree Style: Links in Alphabetic Order
-        base_link:
+        base_link_gt:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -107,7 +107,7 @@ Visualization Manager:
       Frame Timeout: 15
       Frames:
         All Enabled: true
-        base_link:
+        base_link_gt:
           Value: true
         imu_link:
           Value: true
@@ -123,7 +123,7 @@ Visualization Manager:
       Show Axes: true
       Show Names: false
       Tree:
-        base_link:
+        base_link_gt:
           imu_link:
             {}
           sonar_heave_link:
@@ -137,7 +137,7 @@ Visualization Manager:
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
-    Fixed Frame: base_link
+    Fixed Frame: base_link_gt
     Frame Rate: 30
   Name: root
   Tools:

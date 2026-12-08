@@ -53,7 +53,7 @@ bridge:                            # ROS-Gazebo bridge (parameter_bridge format;
     gz_type_name: gz.msgs.LaserScan
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /tf            # true pose as TF world -> base_link; the robot model in RViz / Foxglove follows it
+  - ros_topic_name: /tf            # true pose as TF world -> base_link_gt; the robot model in RViz / Foxglove follows it
     gz_topic_name: /model/uwr/pose
     ros_type_name: tf2_msgs/msg/TFMessage
     gz_type_name: gz.msgs.Pose_V

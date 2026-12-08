@@ -3,7 +3,7 @@
 
 Pushes the robot with real forces (ApplyLinkWrench, bridged by the bridge list
 in uwr_gazebo config/gazebo_7sonar.yaml), so the simulated IMU sees the true accelerations. It
-follows the ground truth (/pose_topic_gt), so it tests the EKF, not a
+follows the sim's true pose (/sim/pose_true), so it tests the EKF, not a
 controller.
 
 Pool frame: x across the pool from the left wall, y along it from the bottom
@@ -76,7 +76,7 @@ from ros_gz_interfaces.msg import Entity, EntityWrench
 import yaml
 from ament_index_python.packages import get_package_share_directory
 
-ENTITY = Entity(name='uwr::base_link', type=Entity.LINK)
+ENTITY = Entity(name='uwr::base_link_gt', type=Entity.LINK)
 CONFIG = 'gazebo_7sonar'          # uwr_gazebo/config/<CONFIG>.yaml, section zigzag_driver:
 
 
@@ -142,7 +142,7 @@ class ZigZag(Node):
         # --- ROS interfaces ---
         self.pub = self.create_publisher(EntityWrench, '/world/pool/wrench/persistent', 10)
         self.clear = self.create_publisher(Entity, '/world/pool/wrench/clear', 10)
-        self.create_subscription(Odometry, '/pose_topic_gt', self.on_gt, 10)
+        self.create_subscription(Odometry, '/sim/pose_true', self.on_gt, 10)
         self.create_timer(0.02, self.step)
 
     def on_gt(self, m):

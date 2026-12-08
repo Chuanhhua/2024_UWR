@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Paper-style error metrics for planar EKF sim runs, against Gazebo ground truth.
+"""Paper-style error metrics for planar EKF sim runs, against the ground truth on /pose_topic_gt
+(from Gazebo, or from the two reference sonars: pool_reference publish_gt).
 
   pixi run analyze-ekf kf_runs/ekf_sim_A                     # one run: a short report
   pixi run analyze-ekf kf_runs/ekf_sim_A kf_runs/ekf_sim_B kf_runs/ekf_sim_C
@@ -15,6 +16,8 @@ Per run
   var x / y       variance of the error per axis [m^2]
   max x / y       largest absolute error per axis
   RMSE xy         Euclidean position RMSE
+  truth %         share of the EKF samples with ground truth within TRUTH_GAP; only
+                  those are scored (below 100 with the sonar reference, which has gaps)
   final           Euclidean error at the end of the window
   hdg RMSE        heading RMSE [deg]
   N sonar         sonar updates the EKF used (/ekf_planar/sonar_diagnostics, used = 1)
@@ -56,6 +59,8 @@ ODOM, GT, IMU = '/ekf_planar/odom', '/pose_topic_gt', '/imu/data'
 DIAG = ('/ekf_planar/sonar_diagnostics', '/ekf_planar/sonar_diag')  # current name, and the name in older bags
 MOVING_SPEED = 0.05  # [m/s] ground-truth speed that counts as moving
 TAIL = 2.0  # [s] evaluated after the motion ends
+TRUTH_GAP = 0.2  # [s] EKF samples farther than this from any ground-truth sample are not scored
+TELEPORT_SPEED = 1.5  # [m/s] a ground-truth jump faster than this is a reset, not motion after a gap
 SONAR_GAP = 0.5  # [s] trajectory plot: EKF stretches this long after the last used sonar update are highlighted
 
 # (key, column title, format) for the per-run table and the group summary, in order
@@ -63,7 +68,7 @@ METRICS = [
     ('rmse_x', 'RMSE x', '.3f'), ('rmse_y', 'RMSE y', '.3f'), ('rmse_xy', 'RMSE xy', '.3f'),
     ('var_x', 'var x', '.4f'), ('var_y', 'var y', '.4f'),
     ('max_x', 'max x', '.3f'), ('max_y', 'max y', '.3f'), ('final', 'final', '.3f'),
-    ('hdg_rmse', 'hdg RMSE', '.2f'),
+    ('hdg_rmse', 'hdg RMSE', '.2f'), ('truth_pct', 'truth %', '.0f'),
     ('n_sonar', 'N sonar', '.0f'), ('n_imu', 'N imu', '.0f'), ('sonar_pct', 'sonar %', '.1f'),
     ('ce', 'CE', '.5f'),
 ]
@@ -119,13 +124,32 @@ def read(path):
 def split_runs(gt, ekf):
     """Run boundaries [header time]: the ground truth teleports or the EKF jumps (a reset)."""
     cuts = [gt[0, 0]]
-    for i in np.where(np.hypot(np.diff(gt[:, 1]), np.diff(gt[:, 2])) > 0.3)[0]:
+    jump = np.hypot(np.diff(gt[:, 1]), np.diff(gt[:, 2]))
+    for i in np.where((jump > 0.3) & (jump > TELEPORT_SPEED * np.diff(gt[:, 0])))[0]:
         cuts.append(gt[i + 1, 0])
     for i in np.where(np.hypot(np.diff(ekf[:, 1]), np.diff(ekf[:, 2])) > 0.3)[0]:
         if all(abs(ekf[i + 1, 0] - c) > 3.0 for c in cuts):
             cuts.append(ekf[i + 1, 0])
     cuts = sorted(cuts) + [max(gt[-1, 0], ekf[-1, 0]) + 1]
     return list(zip(cuts[:-1], cuts[1:]))
+
+
+def truth_speed(g):
+    """Ground-truth speed at each sample, from median positions over 1 s so that noise is not read as motion."""
+    t = g[:, 0]
+    lo, hi = np.searchsorted(t, t - 0.25), np.searchsorted(t, t + 0.25, side='right')
+    xy = np.array([np.median(g[a:b, 1:3], axis=0) for a, b in zip(lo, hi)])
+    i = np.searchsorted(t, t - 0.5)
+    j = np.searchsorted(t, t + 0.5, side='right') - 1
+    return np.hypot(*(xy[j] - xy[i]).T) / np.maximum(t[j] - t[i], 0.5)
+
+
+def near_truth(t, truth_t):
+    """True where a ground-truth sample lies within TRUTH_GAP of t."""
+    i = np.searchsorted(truth_t, t)
+    before = t - truth_t[np.maximum(i - 1, 0)]
+    after = truth_t[np.minimum(i, len(truth_t) - 1)] - t
+    return np.minimum(np.abs(before), np.abs(after)) <= TRUTH_GAP
 
 
 def wrap(a):
@@ -145,8 +169,7 @@ def analyse_bag(path, min_moving):
         e = ekf[(ekf[:, 0] >= t0) & (ekf[:, 0] < t1)]
         if len(g) < 50 or len(e) < 50:
             continue
-        speed = np.hypot(np.diff(g[:, 1]), np.diff(g[:, 2])) / np.maximum(np.diff(g[:, 0]), 1e-6)
-        moving = np.where(speed > MOVING_SPEED)[0]
+        moving = np.where(truth_speed(g) > MOVING_SPEED)[0]
         if len(moving) == 0:
             continue
         tm, tend = g[moving[0], 0], g[moving[-1], 0] + TAIL
@@ -155,6 +178,11 @@ def analyse_bag(path, min_moving):
             continue
 
         es = e[(e[:, 0] >= tm) & (e[:, 0] <= tend)]
+        covered = near_truth(es[:, 0], g[:, 0])
+        truth_pct = 100.0 * covered.mean() if len(es) else 0.0
+        es = es[covered]
+        if len(es) == 0:
+            continue
         gx = np.interp(es[:, 0], g[:, 0], g[:, 1])
         gy = np.interp(es[:, 0], g[:, 0], g[:, 2])
         gpsi = np.interp(es[:, 0], g[:, 0], np.unwrap(g[:, 3]))
@@ -179,7 +207,7 @@ def analyse_bag(path, min_moving):
                  rmse_xy=np.sqrt(np.mean(exy ** 2)),
                  var_x=np.var(ex), var_y=np.var(ey),
                  max_x=np.abs(ex).max(), max_y=np.abs(ey).max(), final=exy[-1],
-                 hdg_rmse=np.sqrt(np.mean(eh ** 2)),
+                 hdg_rmse=np.sqrt(np.mean(eh ** 2)), truth_pct=truth_pct,
                  n_sonar=n_sonar, n_imu=n_imu,
                  sonar_pct=100.0 * n_sonar / max(n_sonar + n_imu, 1),
                  bias_ax=still[:, 1].mean() if len(still) > 20 else float('nan'),
@@ -320,7 +348,7 @@ def main():
         _, r = results[0]
         print(f"{r['bag']} run {r['run']}: {r['moving_s']:.1f} s of motion")
         units = dict(rmse_x='m', rmse_y='m', rmse_xy='m', var_x='m^2', var_y='m^2', max_x='m', max_y='m',
-                     final='m', hdg_rmse='deg', ce='m per sonar update', sonar_pct='% of measurements')
+                     final='m', hdg_rmse='deg', ce='m per sonar update', truth_pct='% of EKF samples scored', sonar_pct='% of measurements')
         for key, title, fmt in METRICS:
             print(f'  {title:<10}{r[key]:>12{fmt}}  {units.get(key, "")}')
         print(f"  {'IMU bias':<10}  ax {r['bias_ax']:+.4f}  ay {r['bias_ay']:+.4f}  m/s^2 (mean over the still start)")
