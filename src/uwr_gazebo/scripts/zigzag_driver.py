@@ -60,6 +60,11 @@ rotation rate (std yaw_noise, correlation time yaw_noise_tau) that turns the
 robot. The yaw-rate loop does not fight it; the heading hold only steers back
 once the heading is already off, so it wobbles like a real robot's.
 
+Pitch-roll noise (pitch_roll_noise, pitch_roll_noise_tau): random roll and pitch, each its own
+Ornstein-Uhlenbeck angle with std pitch_roll_noise. It is applied as the torque that
+holds the robot at that angle against its buoyancy (pitch_roll_stiffness), and nothing
+corrects it: the robot has no roll or pitch control.
+
 Settings: the ROS parameter yaw (above), and the zigzag_driver: section of
 uwr_gazebo config/gazebo_7sonar.yaml (legs, leg_time, speed, the disturbances
 and their seed); edit the yaml to change those.
@@ -128,6 +133,9 @@ class ZigZag(Node):
         self.sway_std, self.sway_tau = float(cfg['sway_noise']), float(cfg['sway_noise_tau'])
         self.yaw_std = math.radians(float(cfg['yaw_noise']))
         self.yaw_tau = float(cfg['yaw_noise_tau'])
+        self.pitch_roll_std = math.radians(float(cfg['pitch_roll_noise']))
+        self.pitch_roll_tau, self.pitch_roll_stiffness = float(cfg['pitch_roll_noise_tau']), float(cfg['pitch_roll_stiffness'])
+        self.pitch_roll_rng = random.Random(int(cfg['seed']) + 2)  # apart, like yaw_rng
         self.rng = random.Random(int(cfg['seed']))   # for the current and sway noise, seeded from the yaml
         self.yaw_rng = random.Random(int(cfg['seed']) + 1)   # apart, so those two repeat with or without yaw noise
 
@@ -136,6 +144,7 @@ class ZigZag(Node):
         self.sway = 0.0                   # sideways noise velocity, body frame (+ = left)
         self.current = (0.0, 0.0)         # current + sway noise, pool frame
         self.yaw_water = 0.0              # yaw noise: rotation rate of the water [rad/s]
+        self.pitch_roll = [0.0, 0.0]      # pitch-roll noise: roll, pitch the water pushes towards [rad]
         self.pose = None                  # (t, x, y, psi) in the pool frame
         self.prev = None
         self.vel = (0.0, 0.0, 0.0)        # body (u, v, r), from differencing the truth
@@ -146,7 +155,7 @@ class ZigZag(Node):
         self.legs = 0
         self.leg_start = None             # time the current leg started [s]
         self.last = None
-        self.applied = (0.0, 0.0, 0.0)    # world (fx, fy, tz) currently applied
+        self.applied = (0.0,) * 5          # world (fx, fy, tz, tx, ty) currently applied
 
         # --- ROS interfaces ---
         self.pub = self.create_publisher(EntityWrench, '/world/pool/wrench/persistent', 10)
@@ -179,20 +188,22 @@ class ZigZag(Node):
         c, s = math.cos(psi), math.sin(psi)
         want = (c * fu - s * fv + self.drag * self.current[0],
                 s * fu + c * fv + self.drag * self.current[1],
-                tz + self.yaw_drag * self.yaw_water)
+                tz + self.yaw_drag * self.yaw_water,
+                self.pitch_roll_stiffness * (c * self.pitch_roll[0] - s * self.pitch_roll[1]),    # roll and pitch torques,
+                self.pitch_roll_stiffness * (s * self.pitch_roll[0] + c * self.pitch_roll[1]))    # turned into the pool frame
         d = tuple(w - a for w, a in zip(want, self.applied))
         if max(abs(v) for v in d) < 1e-3:
             return
         m = EntityWrench(entity=ENTITY)
         m.wrench.force = Vector3(x=d[0], y=d[1], z=0.0)
-        m.wrench.torque = Vector3(x=0.0, y=0.0, z=d[2])
+        m.wrench.torque = Vector3(x=d[3], y=d[4], z=d[2])
         self.pub.publish(m)
         self.applied = want
 
     def reset_wrench(self):
         """Remove every persistent wrench; the next push() sends the full wrench."""
         self.clear.publish(ENTITY)
-        self.applied = (0.0, 0.0, 0.0)
+        self.applied = (0.0,) * 5
 
     def control(self, u_d, au_d, v_d, av_d, r_d):
         """Thrust to hit body velocity (u_d, v_d), accelerating at (au_d, av_d), through the water and yaw rate r_d."""
@@ -208,7 +219,11 @@ class ZigZag(Node):
         self.push(fu, fv, tz)
 
     def update_water(self, dt, psi):
-        """Advance the random current, sway and yaw noise (zero-mean Ornstein-Uhlenbeck)."""
+        """Advance the random current, sway, yaw and pitch-roll noise (zero-mean Ornstein-Uhlenbeck)."""
+        if self.pitch_roll_std > 0.0:
+            a = math.exp(-dt / self.pitch_roll_tau)
+            for i in range(2):
+                self.pitch_roll[i] = a * self.pitch_roll[i] + self.pitch_roll_std * math.sqrt(1 - a * a) * self.pitch_roll_rng.gauss(0.0, 1.0)
         if self.yaw_std > 0.0:
             a = math.exp(-dt / self.yaw_tau)
             self.yaw_water = a * self.yaw_water + self.yaw_std * math.sqrt(1 - a * a) * self.yaw_rng.gauss(0.0, 1.0)
@@ -239,7 +254,7 @@ class ZigZag(Node):
                 f'start at pool ({x:.2f}, {y:.2f}), heading {math.degrees(psi):.0f} deg; '
                 f'{self.n_legs} legs of {self.leg_time} s at {self.speed} m/s; '
                 f'current +- {self.cur_std} m/s (tau {self.cur_tau} s), sway noise {self.sway_std} m/s, '
-                f'yaw noise {math.degrees(self.yaw_std):g} deg/s')
+                f'yaw noise {math.degrees(self.yaw_std):g} deg/s, pitch-roll noise {math.degrees(self.pitch_roll_std):g} deg')
             if self.yaw:
                 self.heading = math.radians(45) if math.cos(psi) > 0 else math.radians(135)
             else:

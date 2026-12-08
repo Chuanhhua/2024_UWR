@@ -45,9 +45,12 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   sway_noise_tau: 2.0              # how slowly that sideways velocity wanders [s]
   yaw_noise: 20.0                  # disturbance: random water rotation rate, std [deg/s] (0 = off); at 20 the heading wanders ~12 deg std (sonar truth drops out past 15 deg)
   yaw_noise_tau: 1.0               # how slowly that rotation wanders [s]
+  pitch_roll_noise: 5.0            # disturbance: random roll and pitch, std of each [deg] (0 = off)
+  pitch_roll_noise_tau: 1.0        # how slowly the roll and pitch wander [s]
+  pitch_roll_stiffness: 2.85       # torque that tilts the robot by 1 rad against its buoyancy [N m] (measured in the sim; match uwr_7sonar.urdf.xacro)
   current_noise: 0.05              # disturbance: random water current, std per pool axis [m/s] (0 = off), zero mean, both ways
   current_noise_tau: 20.0          # how slowly the current wanders [s] (much slower than the sway noise)
-  seed: 0                          # random seed for sway_noise, yaw_noise and current_noise, so a noisy run can be repeated
+  seed: 0                          # random seed for sway_noise, yaw_noise, pitch_roll_noise and current_noise, so a noisy run can be repeated
 
 bridge:                            # ROS-Gazebo bridge (parameter_bridge format; sim.launch.py writes it to a temp file): every topic crossing
   - ros_topic_name: /clock
