@@ -55,6 +55,11 @@ the robot's frame, added to the current. It wanders smoothly (an
 Ornstein-Uhlenbeck process: std sway_noise, correlation time sway_noise_tau),
 like turbulence or a tether tugging, and the driver does not correct it.
 
+Yaw noise (yaw_noise, yaw_noise_tau): the same for the heading, a random water
+rotation rate (std yaw_noise, correlation time yaw_noise_tau) that turns the
+robot. The yaw-rate loop does not fight it; the heading hold only steers back
+once the heading is already off, so it wobbles like a real robot's.
+
 Settings: the ROS parameter yaw (above), and the zigzag_driver: section of
 uwr_gazebo config/gazebo_7sonar.yaml (legs, leg_time, speed, the disturbances
 and their seed); edit the yaml to change those.
@@ -121,12 +126,16 @@ class ZigZag(Node):
         self.kv, self.kw = float(cfg['kv']), float(cfg['kw'])
         self.cur_std, self.cur_tau = float(cfg['current_noise']), float(cfg['current_noise_tau'])
         self.sway_std, self.sway_tau = float(cfg['sway_noise']), float(cfg['sway_noise_tau'])
-        self.rng = random.Random(int(cfg['seed']))   # for both noises, seeded from the yaml
+        self.yaw_std = math.radians(float(cfg['yaw_noise']))
+        self.yaw_tau = float(cfg['yaw_noise_tau'])
+        self.rng = random.Random(int(cfg['seed']))   # for the current and sway noise, seeded from the yaml
+        self.yaw_rng = random.Random(int(cfg['seed']) + 1)   # apart, so those two repeat with or without yaw noise
 
         # --- run state, not from the yaml: starts here and changes during the run ---
         self.cur_noise = [0.0, 0.0]       # random current, pool frame
         self.sway = 0.0                   # sideways noise velocity, body frame (+ = left)
         self.current = (0.0, 0.0)         # current + sway noise, pool frame
+        self.yaw_water = 0.0              # yaw noise: rotation rate of the water [rad/s]
         self.pose = None                  # (t, x, y, psi) in the pool frame
         self.prev = None
         self.vel = (0.0, 0.0, 0.0)        # body (u, v, r), from differencing the truth
@@ -169,7 +178,8 @@ class ZigZag(Node):
         psi = self.pose[3]
         c, s = math.cos(psi), math.sin(psi)
         want = (c * fu - s * fv + self.drag * self.current[0],
-                s * fu + c * fv + self.drag * self.current[1], tz)
+                s * fu + c * fv + self.drag * self.current[1],
+                tz + self.yaw_drag * self.yaw_water)
         d = tuple(w - a for w, a in zip(want, self.applied))
         if max(abs(v) for v in d) < 1e-3:
             return
@@ -191,13 +201,17 @@ class ZigZag(Node):
         c, s = math.cos(psi), math.sin(psi)
         u -= c * self.current[0] + s * self.current[1]      # velocity relative to the water
         v -= -s * self.current[0] + c * self.current[1]
+        r -= self.yaw_water
         fu = self.drag * u_d + self.mass * au_d + self.kv * (u_d - u)
         fv = self.drag * v_d + self.mass * av_d + self.kv * (v_d - v)
         tz = self.yaw_drag * r_d + self.kw * (r_d - r)
         self.push(fu, fv, tz)
 
     def update_water(self, dt, psi):
-        """Advance the random current and sway noise (zero-mean Ornstein-Uhlenbeck) and add them up."""
+        """Advance the random current, sway and yaw noise (zero-mean Ornstein-Uhlenbeck)."""
+        if self.yaw_std > 0.0:
+            a = math.exp(-dt / self.yaw_tau)
+            self.yaw_water = a * self.yaw_water + self.yaw_std * math.sqrt(1 - a * a) * self.yaw_rng.gauss(0.0, 1.0)
         if self.cur_std > 0.0:
             a = math.exp(-dt / self.cur_tau)
             for i in range(2):
@@ -224,7 +238,8 @@ class ZigZag(Node):
                 f'{"yaw" if self.yaw else "no-yaw"} run, '
                 f'start at pool ({x:.2f}, {y:.2f}), heading {math.degrees(psi):.0f} deg; '
                 f'{self.n_legs} legs of {self.leg_time} s at {self.speed} m/s; '
-                f'current +- {self.cur_std} m/s (tau {self.cur_tau} s), sway noise {self.sway_std} m/s')
+                f'current +- {self.cur_std} m/s (tau {self.cur_tau} s), sway noise {self.sway_std} m/s, '
+                f'yaw noise {math.degrees(self.yaw_std):g} deg/s')
             if self.yaw:
                 self.heading = math.radians(45) if math.cos(psi) > 0 else math.radians(135)
             else:
