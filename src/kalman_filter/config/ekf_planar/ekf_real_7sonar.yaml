@@ -49,9 +49,9 @@
     gate_reset_count: 20             # 1st recovery criterion: after this many rejections in a row (and all within gate_reset_spread), trust the next reading anyway (0 = never).
     gate_reset_spread: 0.2           # 2nd recovery criterion: recovery only fires if the spread (max - min) of the rejected readings' innovations is less than this [m] (0 = no check)
     # extra uncertainty added to P on recovery (the EKF trusts the next reading anyway)
-    reset_pos_sigma: 0.5             # on such a recovery, extra position std added to x and y [m]
+    reset_pos_sigma: 0.5             # on such a recovery, extra position std added towards the wall that sonar sees [m]
     reset_psi_sigma: 0.087           # on such a recovery, extra heading std added [rad] (0.087 = 5 deg)
-    reset_vel_sigma: 0.1             # on such a recovery, extra velocity std added to vx and vy [m/s]
+    reset_vel_sigma: 0.1             # on such a recovery, extra velocity std added towards that wall [m/s]
 
     # ---- start pose (pool frame) ---- TODO: where the robot is placed at the start of the run
     init_x: 1.0                      # across the pool, from the left wall [m]

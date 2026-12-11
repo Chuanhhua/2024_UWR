@@ -375,6 +375,28 @@ TEST(EkfPlanarRecovery, RecoversFromConfidentWrongPosition)
     EXPECT_NEAR(ekf.state()(EkfPlanar::PX), 1.0, 0.02);
 }
 
+// A side wall says nothing about y, so recovering on it must not make the filter doubt y.
+TEST(EkfPlanarRecovery, SideWallRecoveryLeavesTheAlongWallEstimateAlone)
+{
+    EkfPlanar::Params p = pool_params();
+    p.walls = {{1, 0, 0}};  // left wall: measures x only
+    EkfPlanar ekf(p), truth_model(p);
+    const EkfPlanar::State truth = make_state(1.0, 5.0, 45 * kDeg);
+    ekf.init(make_state(2.0, 5.0, 45 * kDeg, 0.1, 0.3), EkfPlanar::Cov::Identity() * 1e-4);
+
+    double h;
+    ASSERT_EQ(truth_model.sonar_model(truth, BACK_LEFT, h), EkfPlanar::SonarResult::Used);
+    for (int i = 1; i < p.gate_reset_count; ++i) ekf.update_sonar(BACK_LEFT, h);
+    const EkfPlanar::Cov before = ekf.cov();
+    ASSERT_EQ(ekf.update_sonar(BACK_LEFT, h), EkfPlanar::SonarResult::Recovered);
+
+    EXPECT_NEAR(ekf.state()(EkfPlanar::PX), 1.0, 0.05);  // x is corrected
+    EXPECT_NEAR(ekf.state()(EkfPlanar::PY), 5.0, 1e-12);
+    EXPECT_NEAR(ekf.state()(EkfPlanar::VY), 0.3, 1e-12);
+    EXPECT_NEAR(ekf.cov()(EkfPlanar::PY, EkfPlanar::PY), before(EkfPlanar::PY, EkfPlanar::PY), 1e-12);
+    EXPECT_NEAR(ekf.cov()(EkfPlanar::VY, EkfPlanar::VY), before(EkfPlanar::VY, EkfPlanar::VY), 1e-12);
+}
+
 TEST(EkfPlanarRecovery, OccasionalBadEchoDoesNotTriggerRecovery)
 {
     EkfPlanar::Params p = pool_params();

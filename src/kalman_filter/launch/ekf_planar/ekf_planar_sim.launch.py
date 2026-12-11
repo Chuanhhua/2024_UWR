@@ -1,9 +1,9 @@
 """Planar EKF on the Gazebo sim (7-sonar robot), with uwr_gazebo sim.launch.py config:=gazebo_7sonar:
 
   ros2 launch kalman_filter ekf_planar_sim.launch.py
-  ros2 launch kalman_filter ekf_planar_sim.launch.py use_sideslip:=true    # for a robot that only moves forward (zigzag_driver yaw:=true)
+  ros2 launch kalman_filter ekf_planar_sim.launch.py use_no_sideslip:=true    # for a robot that only moves forward (zigzag_driver yaw:=true)
 
-use_sideslip (default false): assume the robot does not move sideways.
+use_no_sideslip (default false): assume the robot does not move sideways.
 ref_publish_gt (default true): publish the sonar reference on /pose_topic_gt, the
 ground truth the analysis reads. For Gazebo's truth there instead, switch both:
   ros2 launch uwr_gazebo sim.launch.py publish_gt:=true
@@ -55,14 +55,14 @@ def generate_launch_description():
         "max_range": float(sim["sonar_max_range"]),
         "use_sim_time": True,
     }
-    use_sideslip = ParameterValue(LaunchConfiguration("use_sideslip"), value_type=bool)
+    use_no_sideslip = ParameterValue(LaunchConfiguration("use_no_sideslip"), value_type=bool)
 
     ekf_planar_node = Node(
         package="kalman_filter",
         executable="ekf_planar_node",
         name="ekf_planar",
         output="screen",
-        parameters=[params_file, from_sim, {"use_sideslip": use_sideslip}],
+        parameters=[params_file, from_sim, {"use_no_sideslip": use_no_sideslip}],
     )
     # position from the three extra Ping1Ds, independent of the EKF
     reference = Node(
@@ -99,7 +99,7 @@ def generate_launch_description():
         ],
     )
     argument = DeclareLaunchArgument(
-        "use_sideslip", default_value="false",
+        "use_no_sideslip", default_value="false",
         description="true: apply the no-sideslip update; false: skip it, for a robot that strafes")
     gt_argument = DeclareLaunchArgument(
         "ref_publish_gt", default_value="true",

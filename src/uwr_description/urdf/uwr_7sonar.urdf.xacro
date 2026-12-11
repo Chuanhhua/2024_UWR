@@ -8,6 +8,7 @@
   <material name="orange"><color rgba="1.0 0.5 0.1 1"/></material>
   <material name="black"><color rgba="0.1 0.1 0.1 1"/></material>
   <material name="blue"><color rgba="0.2 0.4 0.9 1"/></material>
+  <material name="green"><color rgba="0.1 0.8 0.3 1"/></material>   <!-- the reference Ping1Ds -->
   <xacro:include filename="macros/inertia.xacro"/>
   <xacro:include filename="macros/ping1d.xacro"/>
   <xacro:include filename="macros/mti_imu.xacro"/>
@@ -85,22 +86,22 @@
   </xacro:ping1d>
 
   <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one back
-       along x and one left along y, above the planar ring, and one down, right of the
-       EKF's down sonar. Nearly massless so they
+       along x and one left along y, above the planar ring, and one down, just in
+       front of the EKF's down sonar. Nearly massless so they
        do not change how the robot floats or moves: assume it is re-ballasted. -->
   <xacro:ping1d name="sonar_ref_back" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
-                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
+                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001" color="green">
     <origin xyz="${-sonar_h} 0 -0.2" rpy="0 0 ${pi}"/>
   </xacro:ping1d>
 
   <xacro:ping1d name="sonar_ref_left" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
-                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
+                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001" color="green">
     <origin xyz="0 ${sonar_h} -0.2" rpy="0 0 ${pi/2}"/>
   </xacro:ping1d>
 
   <xacro:ping1d name="sonar_ref_down" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
-                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
-    <origin xyz="0 ${-sonar_h} ${sonar_z}" rpy="0 ${pi/2} 0"/>
+                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001" color="green">
+    <origin xyz="0.07 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
   </xacro:ping1d>
 
   <xacro:mti_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"

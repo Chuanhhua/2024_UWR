@@ -47,9 +47,9 @@
     gate_chi2: 6.63                  # reject a sonar reading whose innovation^2 / S exceeds this (6.63 = 99%)
     gate_reset_count: 20             # after this many rejections in a row that agree with each other, trust the next reading anyway (0 = never)
     gate_reset_spread: 0.2           # [m] most the rejected readings' innovations may spread (max - min) and still count as agreeing (0 = no check)
-    reset_pos_sigma: 0.5             # on such a recovery, extra position std added to x and y [m]
+    reset_pos_sigma: 0.5             # on such a recovery, extra position std added towards the wall that sonar sees [m]
     reset_psi_sigma: 0.087           # on such a recovery, extra heading std added [rad] (0.087 = 5 deg)
-    reset_vel_sigma: 0.1             # on such a recovery, extra velocity std added to vx and vy [m/s]
+    reset_vel_sigma: 0.1             # on such a recovery, extra velocity std added towards that wall [m/s]
 
     # ---- start uncertainty (the start pose itself comes from the sim's spawn) ----
     # stds: each is squared onto the diagonal of the starting covariance P

@@ -100,13 +100,16 @@ public:
     // row AND those readings agree with each other (their innovations span at
     // most gate_reset_spread), assume the filter is wrong rather than the sonar:
     // widen the uncertainty by the sigmas below and apply that reading ungated.
+    // Position and velocity are widened only along the direction that sonar
+    // measures (the wall's normal), so a side-wall sonar leaves the along-wall
+    // estimate alone.
     // Readings that scatter (random outliers) never trigger it.
     // gate_reset_count 0 disables recovery; gate_reset_spread 0 skips the agreement check.
     int gate_reset_count = 20;      // 1 s at 20 Hz
     double gate_reset_spread = 0.2; // [m] max - min of the gated innovations that still counts as agreeing
-    double reset_pos_sigma = 0.5;   // [m] added to px and py
+    double reset_pos_sigma = 0.5;   // [m] added to position, towards the wall
     double reset_psi_sigma = 0.087; // [rad] added to heading (5 deg)
-    double reset_vel_sigma = 0.1;   // [m/s] added to vx and vy
+    double reset_vel_sigma = 0.1;   // [m/s] added to velocity, towards the wall
 
     double accel_sigma = 0.05;    // [m/s^2] accelerometer noise (also covers small biases)
     double gyro_sigma = 0.005;    // [rad/s] gyro noise
@@ -199,9 +202,9 @@ private:
 
   // Gated range update with the lost-filter recovery. gated: this sonar's run of rejected
   // readings, each as `agreement`, the value that has to agree between them for recovery.
-  // inflation: variances added to P when it recovers.
+  // inflation: added to P when it recovers.
   SonarResult range_update(std::deque<double> &gated, double agreement, double innovation, const Row &H,
-                           double R, const State &inflation);
+                           double R, const Cov &inflation);
 
   // Process noise Q over dt for the given acceleration and turn-rate stds.
   Cov process_noise(double dt, double accel_sigma, double yaw_rate_sigma) const;

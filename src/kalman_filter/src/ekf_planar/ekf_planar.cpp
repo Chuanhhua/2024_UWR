@@ -337,17 +337,23 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
 
   const double pos_var = ekf_params_.reset_pos_sigma * ekf_params_.reset_pos_sigma;
   const double vel_var = ekf_params_.reset_vel_sigma * ekf_params_.reset_vel_sigma;
-  State inflation = State::Zero();
-  inflation(PX) = inflation(PY) = pos_var;
-  inflation(PSI) = ekf_params_.reset_psi_sigma * ekf_params_.reset_psi_sigma;
-  inflation(VX) = inflation(VY) = vel_var;
+  // Doubt only what this sonar can measure: position and velocity along the direction its
+  // range changes with, which is the wall's normal. Widening the other direction too would
+  // let the other sonars explain their small differences by changing a velocity nothing is
+  // checking.
+  const Eigen::Vector2d towards_wall = Eigen::Vector2d(H(PX), H(PY)).normalized();
+  const Eigen::Matrix2d along = towards_wall * towards_wall.transpose();
+  Cov inflation = Cov::Zero();
+  inflation.block<2, 2>(PX, PX) = pos_var * along; // PX, PY and VX, VY are neighbours in the state
+  inflation.block<2, 2>(VX, VX) = vel_var * along;
+  inflation(PSI, PSI) = ekf_params_.reset_psi_sigma * ekf_params_.reset_psi_sigma;
   const double R = ekf_params_.sonar_sigma * ekf_params_.sonar_sigma; // measurement noise variance
   return range_update(gated_innovations_[sonar], range - h, range - h, H, R, inflation);
 }
 
 EkfPlanar::SonarResult EkfPlanar::range_update(std::deque<double> &streak, double agreement,
                                                double innovation, const Row &H, double R,
-                                               const State &inflation)
+                                               const Cov &inflation)
 {
   if (scalar_update(innovation, H, R, ekf_params_.gate_chi2))
   {
@@ -381,7 +387,7 @@ EkfPlanar::SonarResult EkfPlanar::range_update(std::deque<double> &streak, doubl
   // Lost: admit more uncertainty, then take this reading without the gate.
   // x_ is unchanged, so the innovation and H still hold.
   streak.clear(); // start counting rejections afresh
-  P_.diagonal() += inflation;
+  P_ += inflation;
 
   // apply this reading with no gate (infinite threshold); with P now large the gain is ~1, so the
   // estimate moves most of the way to what the sonar says
@@ -447,8 +453,8 @@ EkfPlanar::SonarResult EkfPlanar::update_depth(double range, double roll, double
 
   // the height this reading says the body is at: what rejected readings must agree on
   const double implied_z = x_(PZ) + (range - h) / H(PZ);
-  State inflation = State::Zero();
-  inflation(PZ) = ekf_params_.reset_pos_sigma * ekf_params_.reset_pos_sigma;
+  Cov inflation = Cov::Zero();
+  inflation(PZ, PZ) = ekf_params_.reset_pos_sigma * ekf_params_.reset_pos_sigma;
   const double R = ekf_params_.depth_sigma * ekf_params_.depth_sigma;
   const SonarResult update = range_update(depth_gated_heights_, implied_z, range - h, H, R, inflation);
   if (update == SonarResult::Recovered)

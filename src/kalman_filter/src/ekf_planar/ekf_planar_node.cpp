@@ -1,7 +1,7 @@
 // ROS 2 wrapper around EkfPlanar.
 //
 // Inputs
-//   imu_topic   (sensor_msgs/Imu)              predict + no-sideslip update (if use_sideslip); a gap longer
+//   imu_topic   (sensor_msgs/Imu)              predict + no-sideslip update (if use_no_sideslip); a gap longer
 //                                              than max_imu_gap is bridged at constant velocity
 //   range_topics (sensor_msgs/Range, one per sonar), or if that is empty
 //   sonar_topic (sonar_msgs/ThreeSonarDepth)   one range update per configured sonar
@@ -145,7 +145,7 @@ public:
     gravity_ = declare_parameter("gravity", 9.80665);
     max_imu_gap_ = declare_parameter("max_imu_gap", 0.5);
     // false: skip the no-sideslip update, for a robot that moves sideways (strafes)
-    use_sideslip_ = declare_parameter("use_sideslip", true);
+    use_no_sideslip_ = declare_parameter("use_no_sideslip", true);
 
     map_pose_pub_ = create_publisher<nav_msgs::msg::Odometry>("~/map_pose", 10);
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("~/odom", 10);
@@ -229,7 +229,7 @@ public:
 
     RCLCPP_INFO(get_logger(), "EKF started at pool (%.2f, %.2f), heading %.1f deg, %zu sonars, no-sideslip update %s",
                 x0(EkfPlanar::PX), x0(EkfPlanar::PY), x0(EkfPlanar::PSI) * 180 / M_PI,
-                ekf_.params().sonars.size(), use_sideslip_ ? "on" : "off");
+                ekf_.params().sonars.size(), use_no_sideslip_ ? "on" : "off");
   }
 
 private:
@@ -444,7 +444,7 @@ private:
       const double a_up = use_depth_ ? accel.z() - accel_bias_z_ : 0.0;
       ekf_.predict(accel.head<2>() - accel_bias_, msg.angular_velocity.z, dt, a_up);
     }
-    if (use_sideslip_)
+    if (use_no_sideslip_)
     {
       ekf_.update_no_sideslip();
     }
@@ -692,7 +692,7 @@ private:
   double roll_ = 0.0, pitch_ = 0.0; // from the latest IMU sample, for the down sonar
   double accel_bias_z_ = 0.0;       // measured vertical accel bias [m/s^2]
   int depth_used_ = 0, depth_rejected_ = 0;
-  bool publish_tf_ = true, tilt_compensate_ = true, use_sideslip_ = true;
+  bool publish_tf_ = true, tilt_compensate_ = true, use_no_sideslip_ = true;
   double min_confidence_ = 50, max_imu_gap_ = 0.5;
 
   // ----- IMU timing -----

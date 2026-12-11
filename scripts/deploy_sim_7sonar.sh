@@ -2,7 +2,7 @@
 # zellij session for the 7-sonar sim with the planar EKF and the zig-zag run.
 # Types (without pressing Enter):
 #   sim      the Gazebo pool sim: 7-sonar robot (6 m sonars) at the zig-zag start
-#   kf       the planar EKF, starting at the same pose; set use_sideslip:=true
+#   kf       the planar EKF, starting at the same pose; set use_no_sideslip:=true
 #            when the driver runs with yaw:=true (false suits yaw:=false, which strafes)
 #   debug 1  the zig-zag driver; its legs, speed and disturbances are set in
 #            src/uwr_gazebo/config/gazebo_7sonar.yaml (zigzag_driver:); it holds
@@ -18,7 +18,7 @@
 SESSION="${1:-uwr-sim-7sonar}"
 declare -A PREFILL=(
     [sim]="ros2 launch uwr_gazebo sim.launch.py config:=gazebo_7sonar publish_gt:=false"
-    [kf]="ros2 launch kalman_filter ekf_planar_sim.launch.py use_sideslip:=false ref_publish_gt:=true"
+    [kf]="ros2 launch kalman_filter ekf_planar_sim.launch.py use_no_sideslip:=false ref_publish_gt:=true"
     ["debug 1"]="ros2 run uwr_gazebo zigzag_driver --ros-args -p use_sim_time:=true -p yaw:=false"
     ["debug 2"]="pixi run reset-run"
 )
