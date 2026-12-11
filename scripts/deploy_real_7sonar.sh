@@ -3,7 +3,8 @@
 # Types (without pressing Enter):
 #   drivers  a reminder: start the sonar and IMU drivers here (not written yet)
 #   kf       the planar EKF with config/ekf_planar/ekf_real_7sonar.yaml
-#            (publishes /ekf_planar/odom and TF world -> base_link) and records
+#            (publishes /ekf_planar/map_pose, /ekf_planar/odom and TF
+#            map -> odom -> base_link) and records
 #            a bag of the EKF output, IMU, sonars and TF into kf_runs/ekf_real_*
 #            (Ctrl+C closes the bag, one bag per launch)
 # Start the drivers, then kf.

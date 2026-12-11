@@ -23,7 +23,7 @@ from sensor_msgs.msg import LaserScan, Range
 
 DEFAULT_SONARS = ['sonar_front', 'sonar_back', 'sonar_front_left', 'sonar_front_right',
                   'sonar_back_left', 'sonar_back_right', 'sonar_down',
-                  'sonar_ref_back', 'sonar_ref_left']
+                  'sonar_ref_back', 'sonar_ref_left', 'sonar_ref_down']
 
 
 class ScanToRange(Node):

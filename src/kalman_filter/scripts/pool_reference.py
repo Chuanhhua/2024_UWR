@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
-"""Reference position of the robot from two extra Ping1D sonars, for judging the EKF
+"""Reference position of the robot from three extra Ping1D sonars, for judging the EKF
 where there is no ground truth (the real pool).
 
 One sonar points back (along the body x axis) and one left (along the body y
 axis). Facing up the pool (90 deg) they measure straight to the bottom wall (y)
-and the left wall (x). The EKF does not use these two sonars, so the reference
-is independent of it.
+and the left wall (x). The third points down and measures the height (z) from the
+pool floor. The EKF does not use these three sonars, so the reference is
+independent of it.
 
   in:  ref_range_topics (sensor_msgs/Range)  back sonar, left sonar
-       imu_topic        (sensor_msgs/Imu)    orientation, for the heading
-  out: /pose_ref        (nav_msgs/Odometry)  x, y, heading in the pool frame
+       ref_down_topic   (sensor_msgs/Range)  down sonar
+       imu_topic        (sensor_msgs/Imu)    orientation: heading, and tilt for z
+  out: /pose_ref        (nav_msgs/Odometry)  x, y, heading in the pool frame, and z
+                                             (up, 0 at the water surface)
        /pose_topic_gt   the same message, only with publish_gt:=true: use the
                         reference as ground truth for the analysis
 
 Heading: init_psi plus how far the IMU's yaw has turned since the first sample,
 so start this node with the robot placed at init_psi.
+
+z allows for roll and pitch (the mount moves, and a beam tilted past half its
+width reaches the floor at a slant). It is NaN when the down sonar has no recent
+reading that agrees with the ones before it, or one long enough to be an echo off
+a nearby wall.
 
 A position is published only when BOTH x and y are measured by a reading that
 can be trusted. A reading is dropped when
@@ -45,6 +53,21 @@ MAX_AGE = 0.15          # [s] oldest reading still paired with the other sonar's
 def wrap(a):
     """Wrap an angle to [-pi, pi]."""
     return math.remainder(a, 2 * math.pi)
+
+
+def height(reading, roll, pitch, mount, depth, walls_at, half_angle):
+    """Body z [m] (up, 0 at the surface) from the down range, or NaN if it cannot be trusted.
+
+    mount: (ox, oy, oz) of the sonar in the body frame. depth: pool depth [m].
+    walls_at: the robot's distance to the nearest wall [m].
+    """
+    tilt = math.acos(max(-1.0, min(1.0, math.cos(roll) * math.cos(pitch))))
+    if reading is None or reading * math.sin(min(math.pi / 2, tilt + half_angle)) > walls_at:
+        return math.nan              # nothing to go on, or the cone's edge may have hit a wall
+    ox, oy, oz = mount
+    sensor_z = (-math.sin(pitch) * ox
+                + math.cos(pitch) * (math.sin(roll) * oy + math.cos(roll) * oz))
+    return reading * math.cos(max(0.0, tilt - half_angle)) - sensor_z - depth
 
 
 def position(psi, readings, mounts, pool, half_angle):
@@ -86,7 +109,7 @@ def position(psi, readings, mounts, pool, half_angle):
 
 
 class PoolReference(Node):
-    """Publishes the position measured by the two reference sonars."""
+    """Publishes the position measured by the three reference sonars."""
 
     def __init__(self):
         """Read the parameters and connect the two sonars and the IMU."""
@@ -97,16 +120,21 @@ class PoolReference(Node):
         oy = self.declare_parameter('ref_oy', [0.0, 0.15]).value
         alpha = self.declare_parameter('ref_alpha', [math.pi, math.pi / 2]).value
         self.mounts = list(zip(ox, oy, alpha))
+        down_topic = self.declare_parameter('ref_down_topic', '/sonar/sonar_ref_down/range').value
+        self.down_mount = tuple(self.declare_parameter('ref_down_mount', [0.0, -0.15, -0.3]).value)
+        self.depth = self.declare_parameter('pool_depth', 2.0).value
         self.half_angle = self.declare_parameter('ref_beam_half_angle', 0.2618).value
         self.pool = (self.declare_parameter('pool_width', 15.0).value,
                      self.declare_parameter('pool_length', 25.0).value)
         self.init_psi = self.declare_parameter('init_psi', math.pi / 2).value
-        self.frame = self.declare_parameter('frame_id', 'world').value
+        self.frame = self.declare_parameter('frame_id', 'map').value
 
         self.yaw0 = None
         self.psi = None
-        self.recent = [deque(maxlen=OUTLIER_WINDOW) for _ in topics]
-        self.latest = [(None, -math.inf)] * len(topics)   # accepted range, time
+        self.roll = self.pitch = 0.0
+        sonars = len(topics) + 1                          # the down sonar is the last one
+        self.recent = [deque(maxlen=OUTLIER_WINDOW) for _ in range(sonars)]
+        self.latest = [(None, -math.inf)] * sonars        # accepted range, time
 
         self.pubs = [self.create_publisher(Odometry, '/pose_ref', 10)]
         if self.declare_parameter('publish_gt', False).value:
@@ -117,6 +145,7 @@ class PoolReference(Node):
         for i, topic in enumerate(topics):
             self.create_subscription(Range, topic, lambda msg, i=i: self.on_range(i, msg),
                                      qos_profile_sensor_data)
+        self.create_subscription(Range, down_topic, self.on_down, qos_profile_sensor_data)
 
     def check_gt_publishers(self):
         """Complain if something else (the Gazebo bridge) is publishing ground truth too."""
@@ -125,24 +154,39 @@ class PoolReference(Node):
                                     'start the sim with publish_gt:=false')
 
     def on_imu(self, msg):
-        """Turn the IMU orientation into a pool heading."""
+        """Turn the IMU orientation into a pool heading, and keep roll and pitch."""
         q = msg.orientation
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        self.roll = math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
+        self.pitch = math.asin(max(-1.0, min(1.0, 2 * (q.w * q.y - q.z * q.x))))
         if self.yaw0 is None:
             self.yaw0 = yaw
         self.psi = wrap(self.init_psi + yaw - self.yaw0)
 
-    def on_range(self, i, msg):
-        """Filter one reading and publish a position if both coordinates are now known."""
-        if self.psi is None or not math.isfinite(msg.range):
-            return
+    def accept(self, i, msg):
+        """Keep sonar i's reading if it agrees with its recent ones; its time, else None."""
+        if not math.isfinite(msg.range):
+            return None
         t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.recent[i].append(msg.range)
         median = sorted(self.recent[i])[len(self.recent[i]) // 2]
         if len(self.recent[i]) < 3 or abs(msg.range - median) > OUTLIER_TOL:
-            return
+            return None
         self.latest[i] = (msg.range, t)
-        readings = [r if abs(t - stamp) <= MAX_AGE else None for r, stamp in self.latest]
+        return t
+
+    def on_down(self, msg):
+        """Filter one down reading, for the next position."""
+        self.accept(len(self.latest) - 1, msg)
+
+    def on_range(self, i, msg):
+        """Filter one reading and publish a position if both coordinates are now known."""
+        if self.psi is None:
+            return
+        t = self.accept(i, msg)
+        if t is None:
+            return
+        *readings, down = [r if abs(t - stamp) <= MAX_AGE else None for r, stamp in self.latest]
         xy = position(self.psi, readings, self.mounts, self.pool, self.half_angle)
         if xy is None:
             return
@@ -151,6 +195,9 @@ class PoolReference(Node):
         out.header.frame_id = self.frame
         out.child_frame_id = 'base_link_ref'
         out.pose.pose.position.x, out.pose.pose.position.y = xy
+        x, y = xy
+        out.pose.pose.position.z = height(down, self.roll, self.pitch, self.down_mount, self.depth,
+                                          min(x, self.pool[0] - x, y, self.pool[1] - y), self.half_angle)
         out.pose.pose.orientation.z = math.sin(self.psi / 2)
         out.pose.pose.orientation.w = math.cos(self.psi / 2)
         for pub in self.pubs:

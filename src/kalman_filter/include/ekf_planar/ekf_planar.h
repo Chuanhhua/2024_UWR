@@ -1,22 +1,24 @@
 #pragma once
 
-// Planar EKF for the zig-zag-with-yaw experiment.
+// Planar EKF for the zig-zag-with-yaw experiment, plus depth.
 //
 // Frames
 //   Pool frame (ENU): +x along the width, away from the left wall;
-//   +y down the length.
+//   +y down the length, +z up with 0 at the water surface.
 //
 //   Body frame (FLU): +x forward, +y left, +z up. Heading is measured
 //   counter-clockwise from pool +x.
 //
-// State x = [px, py, psi, vx, vy, b_g]
+// State x = [px, py, psi, vx, vy, b_g, pz, vz]
 //   px, py  position of the body origin in the pool frame [m]
 //   psi     heading [rad]
 //   vx, vy  velocity in the pool frame [m/s]
 //   b_g     gyro z bias [rad/s]
+//   pz, vz  height of the body origin and vertical velocity [m, m/s]. They are
+//           independent of the other states: nothing in the planar part changes them
 //
 // Information sources
-//   predict()             IMU: body-frame planar acceleration and yaw rate
+//   predict()             IMU: body-frame planar acceleration, yaw rate and vertical acceleration
 //
 //   update_sonar()        Sonar range to whichever wall the beam hits first
 //
@@ -24,6 +26,9 @@
 //                         sideways body velocity is ~0. Together with the
 //                         wall ranges this makes along-wall motion (py)
 //                         observable on legs that are diagonal to the wall.
+//
+//   update_depth()        Down sonar range to the flat pool floor, allowing
+//                         for roll and pitch
 
 #include <deque>
 #include <eigen3/Eigen/Dense>
@@ -32,7 +37,7 @@
 class EkfPlanar
 {
 public:
-  static constexpr int N = 6; // number of states
+  static constexpr int N = 8; // number of states
   enum Idx
   {
     PX = 0,
@@ -40,17 +45,25 @@ public:
     PSI,
     VX,
     VY,
-    BG
+    BG,
+    PZ,
+    VZ
   }; // names for each state-vector position; the values increment from PX=0
   using State =
-      Eigen::Matrix<double, N, 1>;         // State is a 6x1 Eigen column vector, one value per state
-  using Cov = Eigen::Matrix<double, N, N>; // 6×6: the covariance P (and F, Q)
-  using Row = Eigen::Matrix<double, 1, N>; // 1×6: a Jacobian row H for ONE measurement
+      Eigen::Matrix<double, N, 1>;         // State is an 8x1 Eigen column vector, one value per state
+  using Cov = Eigen::Matrix<double, N, N>; // 8×8: the covariance P (and F, Q)
+  using Row = Eigen::Matrix<double, 1, N>; // 1×8: a Jacobian row H for ONE measurement
 
   struct Sonar
   {
     double ox, oy; // mount position in the body frame [m] (z ignored: walls are vertical)
     double alpha;  // beam direction in the body frame [rad], 0 = forward, CCW positive
+  };
+
+  // The sonar pointing down (along body -z).
+  struct DepthSonar
+  {
+    double ox = 0.0, oy = 0.0, oz = -0.3; // mount position in the body frame [m]
   };
 
   // A wall is the line n.q = c (dot product form), with unit normal n pointing INTO the pool,
@@ -76,6 +89,11 @@ public:
     double min_range = 0.1;       // [m]
     double max_range = 2.5;       // [m]
     double sonar_sigma = 0.02;    // [m] range noise std
+    DepthSonar depth_sonar;
+    double pool_depth = 2.0;      // [m] water surface to the flat floor; pz is kept between the two
+    double depth_sigma = 0.02;    // [m] down-sonar noise std, with what the tilt model leaves
+    double accel_z_sigma = 0.5;   // [m/s^2] vertical acceleration uncertainty: well above the sensor
+                                  // noise, so that z follows the sonar and does not lock on to a drift
     double gate_chi2 = 6.63;      // reject if innovation^2 / S exceeds this (99%, 1 DOF)
 
     // Recovery from a lost filter. When one sonar is gated this many times in a
@@ -121,7 +139,8 @@ public:
   // Predict the next state and covariance given the IMU readings and time step.
   // a_body: gravity-free planar acceleration in the body frame [m/s^2]
   // gyro_z: measured yaw rate [rad/s]
-  void predict(const Eigen::Vector2d &a_body, double gyro_z, double dt);
+  // a_up: gravity-free vertical (world z) acceleration [m/s^2]
+  void predict(const Eigen::Vector2d &a_body, double gyro_z, double dt, double a_up = 0.0);
 
   // Predict across a gap in the IMU data: constant velocity and heading (zero
   // acceleration, yaw rate = the bias), with gap_accel_sigma / gap_yaw_rate_sigma
@@ -130,6 +149,8 @@ public:
 
   SonarResult update_sonar(int sonar, double range); // correct with one sonar reading
   void update_no_sideslip();                         // apply "no sideways motion"
+  // correct pz with one down-sonar reading, taken with the robot at this roll and pitch [rad]
+  SonarResult update_depth(double range, double roll, double pitch);
 
   const State &state() const { return x_; }            // get the current estimate
   const Cov &cov() const { return P_; }                // get the current uncertainty
@@ -143,7 +164,7 @@ public:
   // --- Models. Public so the unit tests can check the Jacobians. ---
 
   // Motion model x_k+1 = f(x_k, u)
-  static State f(const State &x, const Eigen::Vector2d &a_body, double gyro_z, double dt);
+  static State f(const State &x, const Eigen::Vector2d &a_body, double gyro_z, double dt, double a_up = 0.0);
   // Motion model Jacobian F = df/dx.
   static Cov F_jacobian(const State &x, const Eigen::Vector2d &a_body, double dt);
 
@@ -152,12 +173,17 @@ public:
   // from that wall; range limits are NOT applied here.
   SonarResult sonar_wall_model(const State &x, int sonar, const Wall &wall,
                                double &h,               // ← output: h(x), the expected reading
-                               Row *H = nullptr) const; // ← optional output: H = ∂h/∂x (1×6)
+                               Row *H = nullptr) const; // ← optional output: H = ∂h/∂x (1×8)
 
   // The full measurement model the filter uses:
   // picks the wall the beam hits first, calls sonar_wall_model on it, then applies the range
   // limits.
   SonarResult sonar_model(const State &x, int sonar, double &h, Row *H = nullptr) const;
+
+  // Expected range of the down sonar to the floor, and H = dh/dx. TooOblique when tilted
+  // past max_incidence. The range limits are not applied: with one flat floor there is
+  // nothing to confuse, so update_depth() can correct even a badly wrong pz.
+  SonarResult depth_model(const State &x, double roll, double pitch, double &h, Row *H = nullptr) const;
 
   // Sideways body velocity, and its Jacobian.
   static double sideslip_model(const State &x, Row *H = nullptr);
@@ -167,7 +193,15 @@ public:
 private:
   // Scalar EKF update with innovation, Jacobian row H, and noise variance R.
   // Returns false (and changes nothing) if the innovation fails the chi-square gate.
+  void keep_in_pool(); // pz between the floor and just above the surface
+
   bool scalar_update(double innovation, const Row &H, double R, double gate_chi2);
+
+  // Gated range update with the lost-filter recovery. gated: this sonar's run of rejected
+  // readings, each as `agreement`, the value that has to agree between them for recovery.
+  // inflation: variances added to P when it recovers.
+  SonarResult range_update(std::deque<double> &gated, double agreement, double innovation, const Row &H,
+                           double R, const State &inflation);
 
   // Process noise Q over dt for the given acceleration and turn-rate stds.
   Cov process_noise(double dt, double accel_sigma, double yaw_rate_sigma) const;
@@ -177,4 +211,5 @@ private:
   Cov P_;
   double last_y_ = 0.0, last_S_ = 0.0;
   std::vector<std::deque<double>> gated_innovations_; // per sonar: innovations of the current run of rejections (last gate_reset_count), for recovery
+  std::deque<double> depth_gated_heights_;             // down sonar: the pz each rejected reading implies
 };

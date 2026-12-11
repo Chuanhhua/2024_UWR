@@ -105,7 +105,7 @@ install(PROGRAMS scripts/kf_to_pool.py
   RENAME kf_to_pool
 )
 # bag of a run, shared by the launch files (ekf_planar_sim / ekf_planar_real)
-# position from the two extra Ping1D sonars, published on /pose_ref
+# position from the three extra Ping1D sonars, published on /pose_ref
 install(PROGRAMS scripts/pool_reference.py
   DESTINATION lib/${PROJECT_NAME}
   RENAME pool_reference

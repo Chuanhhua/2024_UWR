@@ -28,7 +28,7 @@
        imu_accel_std     [m/s^2] gaussian accelerometer noise, each axis
        imu_gyro_bias     [rad/s] constant gyro bias, each axis (sign random per axis, per run)
        imu_accel_bias    [m/s^2] constant accelerometer bias, each axis (sign random per axis, per run)
-       ref_sonar_max_range   [m] range of the two reference Ping1Ds
+       ref_sonar_max_range   [m] range of the three reference Ping1Ds
        ref_sonar_half_angle  [rad] half their beam width -->
   <xacro:property name="sonar_max_range" value="$(arg sonar_max_range)"/>
 
@@ -85,7 +85,8 @@
   </xacro:ping1d>
 
   <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one back
-       along x, one left along y, above the planar ring. Nearly massless so they
+       along x and one left along y, above the planar ring, and one down, right of the
+       EKF's down sonar. Nearly massless so they
        do not change how the robot floats or moves: assume it is re-ballasted. -->
   <xacro:ping1d name="sonar_ref_back" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                 half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
@@ -95,6 +96,11 @@
   <xacro:ping1d name="sonar_ref_left" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                 half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
     <origin xyz="0 ${sonar_h} -0.2" rpy="0 0 ${pi/2}"/>
+  </xacro:ping1d>
+
+  <xacro:ping1d name="sonar_ref_down" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001">
+    <origin xyz="0 ${-sonar_h} ${sonar_z}" rpy="0 ${pi/2} 0"/>
   </xacro:ping1d>
 
   <xacro:mti_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
@@ -120,7 +126,7 @@
   <gazebo>
     <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
       <dimensions>3</dimensions>
-      <odom_frame>world</odom_frame>
+      <odom_frame>map</odom_frame>
       <robot_base_frame>base_link_gt</robot_base_frame>
       <odom_publish_frequency>50</odom_publish_frequency>
       <odom_topic>/model/uwr/odometry</odom_topic>

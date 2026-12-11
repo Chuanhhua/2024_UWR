@@ -167,7 +167,7 @@ class ZigZag(Node):
         """Store the true pose and a smoothed body velocity from the ground truth."""
         q = m.pose.pose
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
-        cur = (t, q.position.x, q.position.y, yaw_of(q.orientation))   # world = pool frame
+        cur = (t, q.position.x, q.position.y, yaw_of(q.orientation))   # map = pool frame
         if self.prev is not None and cur[0] > self.prev[0]:
             dt = cur[0] - self.prev[0]
             vx, vy = (cur[1] - self.prev[1]) / dt, (cur[2] - self.prev[2]) / dt

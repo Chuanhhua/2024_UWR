@@ -51,7 +51,7 @@ def main():
         sys.exit(f'could not clear the forces (is the sim running?): {out}')
     time.sleep(1.5)
 
-    # 2. teleport to the spawn pose (pool frame = world frame)
+    # 2. teleport to the spawn pose (pool frame = Gazebo world = map)
     pose = (f'name: "{ROBOT}", position: {{x: {x}, y: {y}, z: 0.0}}, '
             f'orientation: {{z: {math.sin(yaw / 2)}, w: {math.cos(yaw / 2)}}}')
     ok, out = run(['gz', 'service', '-s', f'/world/{WORLD}/set_pose', '--reqtype', 'gz.msgs.Pose',

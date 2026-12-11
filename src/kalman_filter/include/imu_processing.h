@@ -54,6 +54,8 @@ public:
     bool ok = false;               // false: too few samples, or the accel varied too much (robot not still)
     double bias_x = 0, bias_y = 0; // mean acceleration [m/s^2]
     double std_x = 0, std_y = 0;   // std of the samples [m/s^2]
+    bool ok_z = false;             // the same as ok, for z alone (a floating robot bobs vertically)
+    double bias_z = 0, std_z = 0;  // vertical: mean and std [m/s^2]
     int samples = 0;
   };
 
@@ -62,7 +64,7 @@ public:
   AccelBiasEstimator(double duration = 2.0, double accel_sigma = 0.05);
 
   void reset();                                 // forget the samples, start a new window
-  bool add(double t, double accel_x, double accel_y); // t [s]; true once `duration` has passed since the first sample
+  bool add(double t, double accel_x, double accel_y, double accel_z = 0.0); // t [s]; true once `duration` has passed since the first sample
   Result result() const;                        // from the samples so far
   bool empty() const { return xs_.empty(); }
   double duration() const { return duration_; }
@@ -70,5 +72,5 @@ public:
 private:
   double duration_, accel_sigma_;
   double t0_ = 0.0;            // time of the first sample
-  std::vector<double> xs_, ys_;
+  std::vector<double> xs_, ys_, zs_;
 };

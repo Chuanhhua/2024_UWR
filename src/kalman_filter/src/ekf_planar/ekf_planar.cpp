@@ -4,9 +4,12 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace
 {
+  constexpr double kMaxHeight = 0.5; // [m] the body origin cannot be higher than this above the water
+
   // Where a sonar is and which way it points, in the pool frame, plus the derivatives of both w.r.t.
   // heading (the only state they depend on besides position, whose derivatives are trivial).
   struct SonarGeom
@@ -57,6 +60,7 @@ void EkfPlanar::init(const State &x0, const Cov &P0)
   P_ = P0;
   for (auto &streak : gated_innovations_)
     streak.clear();
+  depth_gated_heights_.clear();
 }
 
 double EkfPlanar::wrap_angle(double a) { return std::atan2(std::sin(a), std::cos(a)); }
@@ -65,7 +69,7 @@ double EkfPlanar::wrap_angle(double a) { return std::atan2(std::sin(a), std::cos
 
 // the motion model
 EkfPlanar::State EkfPlanar::f(const State &x, const Eigen::Vector2d &a_body, double gyro_z,
-                              double dt)
+                              double dt, double a_up)
 {
   // cosine and sine of the heading, used to rotate from the robot's frame into the pool's
   const double cos_psi = std::cos(x(PSI));
@@ -80,6 +84,8 @@ EkfPlanar::State EkfPlanar::f(const State &x, const Eigen::Vector2d &a_body, dou
   xn(PSI) = wrap_angle(x(PSI) + (gyro_z - x(BG)) * dt); // heading: add bias-corrected yaw rate
   xn(VX) += ax * dt;                                    // velocity: v = v + a·t
   xn(VY) += ay * dt;
+  xn(PZ) += x(VZ) * dt + 0.5 * a_up * dt * dt;          // height, the same way as x and y
+  xn(VZ) += a_up * dt;
   // xn(BG) stays constant; Q lets it wander slowly
   return xn;
 }
@@ -106,10 +112,11 @@ EkfPlanar::Cov EkfPlanar::F_jacobian(const State &x, const Eigen::Vector2d &a_bo
   F(PSI, BG) = -dt;       // a bias error of 1 rad/s becomes a heading error of −dt radians
   F(VX, PSI) = -ay * dt;  // a heading error shifts velocity
   F(VY, PSI) = ax * dt;   // a heading error shifts velocity
+  F(PZ, VZ) = dt;
   return F;
 }
 
-void EkfPlanar::predict(const Eigen::Vector2d &a_body, double gyro_z, double dt)
+void EkfPlanar::predict(const Eigen::Vector2d &a_body, double gyro_z, double dt, double a_up)
 {
   if (dt <= 0.0)
   {
@@ -117,10 +124,11 @@ void EkfPlanar::predict(const Eigen::Vector2d &a_body, double gyro_z, double dt)
   }
 
   const Cov F = F_jacobian(x_, a_body, dt); // slopes at the OLD state
-  x_ = f(x_, a_body, gyro_z, dt);           // move the guess forward using motion model
+  x_ = f(x_, a_body, gyro_z, dt, a_up);     // move the guess forward using motion model
 
   // Process noise: accelerometer noise held over dt, gyro noise on heading, random walk on bias.
   P_ = F * P_ * F.transpose() + process_noise(dt, ekf_params_.accel_sigma, ekf_params_.gyro_sigma);
+  keep_in_pool();
 }
 
 void EkfPlanar::predict_gap(double dt)
@@ -139,6 +147,18 @@ void EkfPlanar::predict_gap(double dt)
   // The noise is the unknown motion during the gap, not the sensor noise.
   P_ = F * P_ * F.transpose() +
        process_noise(dt, ekf_params_.gap_accel_sigma, ekf_params_.gap_yaw_rate_sigma);
+  keep_in_pool();
+}
+
+// Without sonar readings the integrated height drifts without bound; the pool bounds it.
+void EkfPlanar::keep_in_pool()
+{
+  const double z = std::clamp(x_(PZ), -ekf_params_.pool_depth, kMaxHeight);
+  if (z != x_(PZ))
+  {
+    x_(PZ) = z;
+    x_(VZ) = 0.0;
+  }
 }
 
 // Process noise over dt: white acceleration of std accel_sigma on each axis
@@ -149,12 +169,12 @@ EkfPlanar::Cov EkfPlanar::process_noise(double dt, double accel_sigma, double ya
   const double qa = accel_sigma * accel_sigma;
   const double dt2 = dt * dt;
   Cov Q = Cov::Zero();
-  for (int pos : {PX, PY})
+  for (const auto &[pos, vel] : {std::pair{PX, VX}, std::pair{PY, VY}, std::pair{PZ, VZ}})
   {
-    const int vel = pos == PX ? VX : VY;
-    Q(pos, pos) = qa * dt2 * dt2 / 4.0;
-    Q(pos, vel) = Q(vel, pos) = qa * dt2 * dt / 2.0;
-    Q(vel, vel) = qa * dt2;
+    const double q = pos == PZ ? ekf_params_.accel_z_sigma * ekf_params_.accel_z_sigma : qa;
+    Q(pos, pos) = q * dt2 * dt2 / 4.0;
+    Q(pos, vel) = Q(vel, pos) = q * dt2 * dt / 2.0;
+    Q(vel, vel) = q * dt2;
   }
   Q(PSI, PSI) = yaw_rate_sigma * yaw_rate_sigma * dt2;
   Q(BG, BG) = ekf_params_.gyro_bias_walk * ekf_params_.gyro_bias_walk * dt;
@@ -315,9 +335,21 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
     return SonarResult::OutOfRange;
   }
 
+  const double pos_var = ekf_params_.reset_pos_sigma * ekf_params_.reset_pos_sigma;
+  const double vel_var = ekf_params_.reset_vel_sigma * ekf_params_.reset_vel_sigma;
+  State inflation = State::Zero();
+  inflation(PX) = inflation(PY) = pos_var;
+  inflation(PSI) = ekf_params_.reset_psi_sigma * ekf_params_.reset_psi_sigma;
+  inflation(VX) = inflation(VY) = vel_var;
   const double R = ekf_params_.sonar_sigma * ekf_params_.sonar_sigma; // measurement noise variance
-  std::deque<double> &streak = gated_innovations_[sonar];             // innovations of this sonar's current run of rejections
-  if (scalar_update(range - h, H, R, ekf_params_.gate_chi2))
+  return range_update(gated_innovations_[sonar], range - h, range - h, H, R, inflation);
+}
+
+EkfPlanar::SonarResult EkfPlanar::range_update(std::deque<double> &streak, double agreement,
+                                               double innovation, const Row &H, double R,
+                                               const State &inflation)
+{
+  if (scalar_update(innovation, H, R, ekf_params_.gate_chi2))
   {
     streak.clear(); // accepted: the run of rejections is over
     return SonarResult::Used;
@@ -331,7 +363,7 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
   {
     return SonarResult::Gated; // recovery disabled
   }
-  streak.push_back(range - h); // remember this rejected reading's innovation
+  streak.push_back(agreement); // remember this rejected reading
   if (static_cast<int>(streak.size()) > count)
   {
     streak.pop_front(); // keep only the last `count` (a sliding window)
@@ -347,22 +379,86 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
   }
 
   // Lost: admit more uncertainty, then take this reading without the gate.
-  // x_ is unchanged, so h and H still hold.
-  streak.clear();                                         // start counting rejections afresh
-  const double pos_std = ekf_params_.reset_pos_sigma;     // extra position std to admit [m] (default 0.5)
-  const double heading_std = ekf_params_.reset_psi_sigma; // extra heading std to admit [rad] (default 0.087 = 5 deg)
-  const double vel_std = ekf_params_.reset_vel_sigma;     // extra velocity std to admit [m/s] (default 0.1)
-  P_(PX, PX) += pos_std * pos_std;                        // widen the x variance: "x may be off by another pos_std"
-  P_(PY, PY) += pos_std * pos_std;                        // same for y
-  P_(PSI, PSI) += heading_std * heading_std;              // widen the heading variance
-  P_(VX, VX) += vel_std * vel_std;                        // widen the velocity variances
-  P_(VY, VY) += vel_std * vel_std;                        // same for y
+  // x_ is unchanged, so the innovation and H still hold.
+  streak.clear(); // start counting rejections afresh
+  P_.diagonal() += inflation;
 
   // apply this reading with no gate (infinite threshold); with P now large the gain is ~1, so the
   // estimate moves most of the way to what the sonar says
-  scalar_update(range - h, H, R, std::numeric_limits<double>::infinity());
+  scalar_update(innovation, H, R, std::numeric_limits<double>::infinity());
 
   return SonarResult::Recovered;
+}
+
+// ----- depth -----
+
+EkfPlanar::SonarResult EkfPlanar::depth_model(const State &x, double roll, double pitch,
+                                              double &h, Row *H) const
+{
+  const DepthSonar &sonar = ekf_params_.depth_sonar;
+  const double beta = std::max(0.0, ekf_params_.beam_half_angle);
+  // angle between the beam (body -z) and straight down
+  const double tilt = std::acos(std::clamp(std::cos(roll) * std::cos(pitch), -1.0, 1.0));
+  if (tilt > ekf_params_.max_incidence)
+  {
+    return SonarResult::TooOblique;
+  }
+  // height of the sonar relative to the body origin, with the robot tilted
+  const double sz = -std::sin(pitch) * sonar.ox +
+                    std::cos(pitch) * (std::sin(roll) * sonar.oy + std::cos(roll) * sonar.oz);
+  const double d = x(PZ) + sz + ekf_params_.pool_depth; // height of the sonar above the floor
+  // as for a wall: the floor's normal inside the cone reads d, otherwise the cone's edge
+  const double cos_edge = std::cos(std::max(0.0, tilt - beta));
+  h = d / cos_edge;
+
+  if (H)
+  {
+    H->setZero();
+    (*H)(PZ) = 1.0 / cos_edge;
+  }
+  return SonarResult::Used;
+}
+
+EkfPlanar::SonarResult EkfPlanar::update_depth(double range, double roll, double pitch)
+{
+  double h;
+  Row H;
+  const SonarResult result = depth_model(x_, roll, pitch, h, &H);
+  if (result != SonarResult::Used)
+  {
+    return result;
+  }
+  if (range < ekf_params_.min_range || range > ekf_params_.max_range)
+  {
+    return SonarResult::OutOfRange;
+  }
+  // Near a wall the cone's edge can echo off it before the floor, and that reading is not
+  // the depth: skip any reading long enough to have reached a wall.
+  // (Planar position of the body origin: the mount offset is small beside this margin.)
+  const double tilt = std::acos(std::clamp(std::cos(roll) * std::cos(pitch), -1.0, 1.0));
+  const double spread = std::sin(std::min(M_PI / 2, tilt + std::max(0.0, ekf_params_.beam_half_angle)));
+  for (const Wall &wall : ekf_params_.walls)
+  {
+    if (wall.nx * x_(PX) + wall.ny * x_(PY) - wall.c < range * spread)
+    {
+      return SonarResult::TooOblique;
+    }
+  }
+
+  // the height this reading says the body is at: what rejected readings must agree on
+  const double implied_z = x_(PZ) + (range - h) / H(PZ);
+  State inflation = State::Zero();
+  inflation(PZ) = ekf_params_.reset_pos_sigma * ekf_params_.reset_pos_sigma;
+  const double R = ekf_params_.depth_sigma * ekf_params_.depth_sigma;
+  const SonarResult update = range_update(depth_gated_heights_, implied_z, range - h, H, R, inflation);
+  if (update == SonarResult::Recovered)
+  { // a lost height means the velocity is wrong too: start it again from rest
+    x_(VZ) = 0.0;
+    P_.row(VZ).setZero();
+    P_.col(VZ).setZero();
+    P_(VZ, VZ) = ekf_params_.reset_vel_sigma * ekf_params_.reset_vel_sigma;
+  }
+  return update;
 }
 
 // ----- sideslip -----

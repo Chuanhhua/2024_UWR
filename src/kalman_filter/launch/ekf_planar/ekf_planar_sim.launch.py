@@ -11,7 +11,8 @@ ground truth the analysis reads. For Gazebo's truth there instead, switch both:
 The reference needs the heading within 15 deg of 0 / 90 / 180 / 270, so use Gazebo's
 truth for zigzag_driver yaw:=true (45 / 135 deg legs).
 
-Every launch is recorded: bag_recorder records the EKF output, ground truth,
+Every launch is recorded: bag_recorder records the EKF output
+(pose in the map and odom frames), ground truth,
 IMU, sonars, the reference position (/pose_ref), TF and clock from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
 closes the bag, so each launch is one bag (runs restarted with reset-run share it).
 
@@ -63,7 +64,7 @@ def generate_launch_description():
         output="screen",
         parameters=[params_file, from_sim, {"use_sideslip": use_sideslip}],
     )
-    # position from the two extra Ping1Ds, independent of the EKF
+    # position from the three extra Ping1Ds, independent of the EKF
     reference = Node(
         package="kalman_filter",
         executable="pool_reference",
@@ -81,8 +82,10 @@ def generate_launch_description():
             {
                 "prefix": "ekf_sim",
                 "topics": [
+                    "/ekf_planar/map_pose",
                     "/ekf_planar/odom",
                     "/ekf_planar/sonar_diagnostics",
+                    "/ekf_planar/depth_diagnostics",
                     "/pose_topic_gt",
                     "/pose_ref",
                     "/imu/data",

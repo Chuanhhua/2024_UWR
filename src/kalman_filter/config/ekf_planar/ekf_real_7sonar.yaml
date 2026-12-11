@@ -70,10 +70,22 @@
     measure_accel_bias: true         # in the same still window, measure the levelled accel x / y bias (a fixed value, subtracted before predict)
     bias_duration: 2.0               # how long the still window lasts [s]; the start pose is held meanwhile
 
+    # ---- depth (z up, 0 at the water surface) ----  TODO: measure
+    depth_topic: /sonar/sonar_down/range  # down sonar (sensor_msgs/Range); "" = z not estimated, stays at init_z
+    depth_sonar_ox: 0.0              # its mount position in the body frame [m]
+    depth_sonar_oy: 0.0
+    depth_sonar_oz: -0.3             # below base_link
+    pool_depth: 2.0                  # water surface to the flat floor [m]
+    depth_sigma: 0.02                # down-sonar noise, std [m], with what the tilt model leaves
+    accel_z_sigma: 0.5               # vertical acceleration uncertainty, std [m/s^2]; too small and z locks on to a drift and gates the sonar
+    gravity: 9.80665                  # taken off the levelled vertical acceleration [m/s^2]
+    init_z: 0.0                      # start height of base_link [m] (0 = floating at the surface); also the z of the odom frame
+    init_z_sigma: 0.5                # wide, so the first down-sonar readings correct it, std [m]
+
     # ---- output ----
-    frame_id: world                  # frame of the published pose: the pool frame, called "world" as in the sim
-    child_frame_id: base_link        # robot frame: the EKF publishes TF world -> base_link
-    publish_tf: true                 # publish that TF (for RViz / Foxglove; no other TF on the robot)
-    pool_origin_x: 0.0               # pool frame -> frame_id offset in x [m] (0 = frame_id is the pool frame)
-    pool_origin_y: 0.0               # pool frame -> frame_id offset in y [m]
-    output_z: 0.0                    # z of the published pose [m]: this EKF does not estimate depth
+    map_frame_id: map                # frame of ~/map_pose: the pool frame, called "map" as in the sim
+    odom_frame_id: odom              # frame of ~/odom: the start pose (init_x, init_y, init_psi)
+    child_frame_id: base_link        # robot frame
+    publish_tf: true                 # publish TF map -> odom -> base_link (for RViz / Foxglove)
+    pool_origin_x: 0.0               # pool frame -> map offset in x [m] (0 = map is the pool frame)
+    pool_origin_y: 0.0               # pool frame -> map offset in y [m]

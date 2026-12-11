@@ -19,7 +19,7 @@ constexpr double kDeg = M_PI / 180.0;
 
 // Real layout: 0.30 x 0.30 m base_link, sonars 0.30 m below (ignored in the
 // plane). Corner sonars point outwards at +-45 deg / +-135 deg. The
-// downward sonar is not part of the planar filter.
+// downward sonar only measures z (see the depth tests).
 enum SonarId { FRONT = 0, BACK, FRONT_LEFT, FRONT_RIGHT, BACK_LEFT, BACK_RIGHT };
 
 EkfPlanar::Params pool_params()
@@ -48,7 +48,8 @@ EkfPlanar::State make_state(double px, double py, double psi,
                             double vx = 0, double vy = 0, double bg = 0)
 {
     EkfPlanar::State x;
-    x << px, py, psi, vx, vy, bg;
+    x.setZero();
+    x.head<6>() << px, py, psi, vx, vy, bg;
     return x;
 }
 
@@ -220,6 +221,89 @@ TEST(EkfPlanarGeometry, ConeEdgeClipsSideWallFirst)
     EXPECT_EQ(thin.sonar_model(make_state(1.0, 2.0, 45 * kDeg), FRONT_LEFT, h), EkfPlanar::SonarResult::Used);
 }
 
+// ------------------------------------------------------------ Depth
+
+TEST(EkfPlanarDepth, FloorRangeAllowsForTilt)
+{
+    EkfPlanar::Params p = pool_params();  // floor 2 m down, sonar 0.3 m below the body
+    p.max_range = 6.0;
+    EkfPlanar ekf(p);
+    EkfPlanar::State x = make_state(5.0, 5.0, 0.0);
+    x(EkfPlanar::PZ) = -0.5;
+    double h;
+
+    ASSERT_EQ(ekf.depth_model(x, 0.0, 0.0, h), EkfPlanar::SonarResult::Used);
+    EXPECT_NEAR(h, 1.2, 1e-12);
+
+    // rolled 20 deg, thin beam: the mount swings up, and the beam reaches the floor at a slant
+    ASSERT_EQ(ekf.depth_model(x, 20 * kDeg, 0.0, h), EkfPlanar::SonarResult::Used);
+    EXPECT_NEAR(h, (1.5 - 0.3 * std::cos(20 * kDeg)) / std::cos(20 * kDeg), 1e-12);
+
+    // a cone wider than the tilt still has a ray straight down
+    p.beam_half_angle = 25 * kDeg;
+    EkfPlanar wide(p);
+    ASSERT_EQ(wide.depth_model(x, 0.0, 20 * kDeg, h), EkfPlanar::SonarResult::Used);
+    EXPECT_NEAR(h, 1.5 - 0.3 * std::cos(20 * kDeg), 1e-12);
+}
+
+TEST(EkfPlanarDepth, RejectedNextToAWall)
+{
+    EkfPlanar::Params p = pool_params();
+    p.beam_half_angle = 10 * kDeg;
+    EkfPlanar ekf(p);
+    // 1.7 m above the floor the cone is 0.3 m wide to each side
+    ekf.init(make_state(0.2, 5.0, 0.0), EkfPlanar::Cov::Identity() * 1e-4);
+    EXPECT_EQ(ekf.update_depth(1.7, 0.0, 0.0), EkfPlanar::SonarResult::TooOblique);
+    ekf.init(make_state(0.5, 5.0, 0.0), EkfPlanar::Cov::Identity() * 1e-4);
+    EXPECT_EQ(ekf.update_depth(1.7, 0.0, 0.0), EkfPlanar::SonarResult::Used);
+}
+
+// An estimate far outside the sonar's reach, still moving, comes back once the readings agree.
+TEST(EkfPlanarDepth, RecoversFromABadEstimate)
+{
+    EkfPlanar::Params p = pool_params();
+    EkfPlanar ekf(p);
+    EkfPlanar::State x = make_state(5.0, 5.0, 0.0);
+    x(EkfPlanar::PZ) = 30.0;
+    x(EkfPlanar::VZ) = 5.0;
+    ekf.init(x, EkfPlanar::Cov::Identity() * 1e-4);
+    for (int i = 0; i < 2 * p.gate_reset_count; ++i) {
+        ekf.predict(Eigen::Vector2d::Zero(), 0.0, 0.01);
+        ekf.update_depth(1.7, 0.0, 0.0);  // floating at the surface
+    }
+    EXPECT_NEAR(ekf.state()(EkfPlanar::PZ), 0.0, 0.05);
+    EXPECT_NEAR(ekf.state()(EkfPlanar::VZ), 0.0, 0.1);
+}
+
+// A wrong start depth is corrected, a dive is tracked, and the planar states are untouched.
+TEST(EkfPlanarDepth, TracksADiveWithoutTouchingThePlane)
+{
+    EkfPlanar ekf(pool_params()), truth_model(pool_params());
+    EkfPlanar::Cov P0 = EkfPlanar::Cov::Identity() * 1e-4;
+    P0(EkfPlanar::PZ, EkfPlanar::PZ) = 0.25;
+    ekf.init(make_state(5.0, 5.0, 0.0), P0);
+    EkfPlanar planar_only = ekf;
+
+    EkfPlanar::State truth = make_state(5.0, 5.0, 0.0);
+    truth(EkfPlanar::PZ) = -0.3;  // the filter starts 0.3 m off
+    const double dt = 0.01;
+    for (int i = 0; i < 600; ++i) {
+        const double a_up = i < 100 ? -0.2 : (i >= 400 && i < 500 ? 0.2 : 0.0);  // dive to -1.1 m
+        truth = EkfPlanar::f(truth, Eigen::Vector2d::Zero(), 0.0, dt, a_up);
+        ekf.predict(Eigen::Vector2d::Zero(), 0.0, dt, a_up);
+        planar_only.predict(Eigen::Vector2d::Zero(), 0.0, dt);
+        if (i % 5 == 0) {
+            double h;
+            ASSERT_EQ(truth_model.depth_model(truth, 0.05, -0.05, h), EkfPlanar::SonarResult::Used);
+            ekf.update_depth(h, 0.05, -0.05);
+        }
+    }
+    EXPECT_NEAR(ekf.state()(EkfPlanar::PZ), truth(EkfPlanar::PZ), 0.01);
+    EXPECT_NEAR(ekf.state()(EkfPlanar::VZ), truth(EkfPlanar::VZ), 0.02);
+    EXPECT_EQ(ekf.state().head<6>(), planar_only.state().head<6>());
+    EXPECT_EQ((ekf.cov().topLeftCorner<6, 6>()), (planar_only.cov().topLeftCorner<6, 6>()));
+}
+
 // ------------------------------------------------------------ IMU gaps
 
 // Across a gap the robot keeps its velocity and heading, and the uncertainty
@@ -385,7 +469,7 @@ RunResult run_zigzag(const EkfPlanar::Params& p, unsigned seed)
 
     EkfPlanar ekf(p), imu_only(p), truth_model(p);
     EkfPlanar::Cov P0 = EkfPlanar::Cov::Zero();
-    P0.diagonal() << 0.05 * 0.05, 0.05 * 0.05, std::pow(2 * kDeg, 2), 0.01 * 0.01, 0.01 * 0.01,
+    P0.diagonal().head<6>() << 0.05 * 0.05, 0.05 * 0.05, std::pow(2 * kDeg, 2), 0.01 * 0.01, 0.01 * 0.01,
         std::pow(0.5 * kDeg, 2);
     const EkfPlanar::State x0 = make_state(px, py, psi);
     ekf.init(x0, P0);

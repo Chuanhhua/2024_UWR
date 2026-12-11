@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert the KF's wall-distance pose (/pose_topic) into pool coordinates (origin is centre of pool, following ENU).
+"""Convert the KF's wall-distance pose (/pose_topic) into pool coordinates (map frame, ENU axes).
 
 The KF state is distances from the sonars to the front wall, left wall and floor.
 Valid while the robot keeps its spawn yaw (90 deg, facing pool +y) and does not rotate.
@@ -16,7 +16,7 @@ class KfToPool(Node):
     def __init__(self):
         super().__init__('kf_to_pool')
         # pool geometry (15 x 25 m, world origin at the left / bottom wall corner):
-        # where the surfaces the sonars point at are, in the world frame
+        # where the surfaces the sonars point at are, in the map frame
         self.front_wall_y = self.declare_parameter('front_wall_y', 25.0).value
         self.left_wall_x = self.declare_parameter('left_wall_x', 0.0).value
         self.floor_z = self.declare_parameter('floor_z', -2.0).value
@@ -35,22 +35,22 @@ class KfToPool(Node):
         sway = msg.pose.position.y
         heave = msg.pose.position.z
 
-        # x, y, z of base_link in the world frame (+x right, +y forward, +z up)
+        # x, y, z of base_link in the map frame (+x right, +y forward, +z up)
         x = self.left_wall_x + sway 
         y = self.front_wall_y - surge
         z = self.floor_z + self.sonar_drop + heave
 
         out = PoseStamped()
         out.header.stamp = msg.header.stamp        # keep the KF's (sim) time
-        out.header.frame_id = 'world'
+        out.header.frame_id = 'map'
         out.pose.position.x, out.pose.position.y, out.pose.position.z = x, y, z
         out.pose.orientation.z, out.pose.orientation.w = self.qz, self.qw
         self.pub.publish(out)
 
-        # you write: publish the same pose as TF world -> base_link_kf
+        # you write: publish the same pose as TF map -> base_link_kf
         t = TransformStamped()
         t.header.stamp = msg.header.stamp
-        t.header.frame_id = 'world'
+        t.header.frame_id = 'map'
         t.child_frame_id = 'base_link_kf'
         t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = x, y, z
         t.transform.rotation.z, t.transform.rotation.w = self.qz, self.qw

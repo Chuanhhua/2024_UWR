@@ -73,9 +73,10 @@ void AccelBiasEstimator::reset()
 {
   xs_.clear();
   ys_.clear();
+  zs_.clear();
 }
 
-bool AccelBiasEstimator::add(double t, double accel_x, double accel_y)
+bool AccelBiasEstimator::add(double t, double accel_x, double accel_y, double accel_z)
 {
   if (xs_.empty())
   {
@@ -83,6 +84,7 @@ bool AccelBiasEstimator::add(double t, double accel_x, double accel_y)
   }
   xs_.push_back(accel_x);
   ys_.push_back(accel_y);
+  zs_.push_back(accel_z);
   return t - t0_ >= duration_;
 }
 
@@ -101,5 +103,9 @@ AccelBiasEstimator::Result AccelBiasEstimator::result() const
   r.std_y = y.std;
   // a still accelerometer varies by about its noise; much more on either axis means the robot moved
   r.ok = r.std_x <= 3.0 * accel_sigma_ && r.std_y <= 3.0 * accel_sigma_;
+  const MeanStd z = mean_std(zs_);
+  r.bias_z = z.mean;
+  r.std_z = z.std;
+  r.ok_z = r.std_z <= 3.0 * accel_sigma_;
   return r;
 }
