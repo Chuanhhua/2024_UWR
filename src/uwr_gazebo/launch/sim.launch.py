@@ -11,6 +11,9 @@ from a config in uwr_gazebo/config/, picked by name (without .yaml):
                for a robot with reference sonars (gazebo_7sonar), whose
                reference publishes there (ekf_planar_sim.launch.py); on for the
                others. With true, also give that launch ref_publish_gt:=false
+  seed:=N      one seed for this launch's randomness: the sonar dropouts and outliers
+               (instead of the config's sonar_seed) and Gazebo's sensor noise (otherwise
+               different every launch). The water disturbances are zigzag_driver's own seed
 
 Default: gazebo_7sonar. Its planar EKF (fixed to gazebo_7sonar; it reads its start
 pose and sonar range from the same config):
@@ -58,6 +61,9 @@ def make_sim(context):
     # Gazebo itself, via ros_gz_sim's ready-made launch file; -s = server only (no window)
     gui = LaunchConfiguration('gui').perform(context).lower() in ('true', '1')
     gz_flags = '-r ' if gui else '-r -s '
+    seed = LaunchConfiguration('seed').perform(context)
+    if seed:
+        gz_flags += f'--seed {int(seed)} '
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')),
@@ -92,7 +98,7 @@ def make_sim(context):
                      parameters=[{'use_sim_time': True,
                                   'sonar_dropout': float(noise['sonar_dropout']),
                                   'sonar_outlier': float(noise['sonar_outlier']),
-                                  'sonar_seed': int(noise['sonar_seed'])}])
+                                  'sonar_seed': int(seed or noise['sonar_seed'])}])
 
     # live connection for Foxglove: ws://localhost:8765
     foxglove = Node(package='foxglove_bridge', executable='foxglove_bridge', output='screen',
@@ -114,5 +120,8 @@ def generate_launch_description():
         DeclareLaunchArgument('publish_gt', default_value='',
                               description="true: publish Gazebo's true pose on /pose_topic_gt; default: "
                                           'false with reference sonars (gazebo_7sonar), else true'),
+        DeclareLaunchArgument('seed', default_value='',
+                              description="seed for the sonar faults and Gazebo's sensor noise; default: "
+                                          "the config's sonar_seed, and Gazebo unseeded"),
         OpaqueFunction(function=make_sim),
     ])

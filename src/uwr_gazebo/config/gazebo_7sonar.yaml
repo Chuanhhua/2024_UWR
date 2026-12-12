@@ -8,7 +8,7 @@
 robot: uwr_7sonar.urdf.xacro       # robot model, in uwr_description/urdf
 sonar_max_range: 6.0               # farthest echo every sonar reports [m] (the real robot has no long-range Ping1D); also the EKF's max_range
 ref_sonar_max_range: 30.0          # the three extra Ping1Ds (back, left, down) that measure a reference position (/pose_ref); the EKF does not use them
-ref_sonar_half_angle: 0.2618       # half their beam width [rad] (0.2618 = 15 deg, a Ping1D's 30 deg beam)
+ref_sonar_half_angle: 0.349066     # half their beam width [rad] (0.349066 = 20 deg, a Ping1D's 40 deg beam)
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 
 spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose

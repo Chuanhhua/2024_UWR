@@ -61,7 +61,9 @@ public:
 
   // duration: how long to average [s]. accel_sigma: the accelerometer's noise std [m/s^2];
   // samples spreading over 3x that on x or y mean the robot was moving.
-  AccelBiasEstimator(double duration = 2.0, double accel_sigma = 0.05);
+  // accel_z_sigma: the same limit for z, which can be far noisier: a floating
+  // robot bobs, and Gazebo's buoyancy makes z jitter by ~0.4 m/s^2 at rest.
+  AccelBiasEstimator(double duration = 2.0, double accel_sigma = 0.05, double accel_z_sigma = 0.5);
 
   void reset();                                 // forget the samples, start a new window
   bool add(double t, double accel_x, double accel_y, double accel_z = 0.0); // t [s]; true once `duration` has passed since the first sample
@@ -70,7 +72,7 @@ public:
   double duration() const { return duration_; }
 
 private:
-  double duration_, accel_sigma_;
+  double duration_, accel_sigma_, accel_z_sigma_;
   double t0_ = 0.0;            // time of the first sample
   std::vector<double> xs_, ys_, zs_;
 };

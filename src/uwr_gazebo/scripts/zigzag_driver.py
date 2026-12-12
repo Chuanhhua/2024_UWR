@@ -65,7 +65,7 @@ Ornstein-Uhlenbeck angle with std pitch_roll_noise. It is applied as the torque 
 holds the robot at that angle against its buoyancy (pitch_roll_stiffness), and nothing
 corrects it: the robot has no roll or pitch control.
 
-Settings: the ROS parameter yaw (above), and the zigzag_driver: section of
+Settings: the ROS parameters yaw (above) and seed (default: the yaml's), and the zigzag_driver: section of
 uwr_gazebo config/gazebo_7sonar.yaml (legs, leg_time, speed, the disturbances
 and their seed); edit the yaml to change those.
 That section also holds the motion profile, the safety stop, the pool size and
@@ -135,9 +135,11 @@ class ZigZag(Node):
         self.yaw_tau = float(cfg['yaw_noise_tau'])
         self.pitch_roll_std = math.radians(float(cfg['pitch_roll_noise']))
         self.pitch_roll_tau, self.pitch_roll_stiffness = float(cfg['pitch_roll_noise_tau']), float(cfg['pitch_roll_stiffness'])
-        self.pitch_roll_rng = random.Random(int(cfg['seed']) + 2)  # apart, like yaw_rng
-        self.rng = random.Random(int(cfg['seed']))   # for the current and sway noise, seeded from the yaml
-        self.yaw_rng = random.Random(int(cfg['seed']) + 1)   # apart, so those two repeat with or without yaw noise
+        seed = self.declare_parameter('seed', -1).value      # -1: the yaml's
+        seed = int(cfg['seed']) if seed < 0 else seed
+        self.pitch_roll_rng = random.Random(seed + 2)  # apart, like yaw_rng
+        self.rng = random.Random(seed)   # for the current and sway noise
+        self.yaw_rng = random.Random(seed + 1)   # apart, so those two repeat with or without yaw noise
 
         # --- run state, not from the yaml: starts here and changes during the run ---
         self.cur_noise = [0.0, 0.0]       # random current, pool frame

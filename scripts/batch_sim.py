@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Run the zig-zag sim many times, each with its own random seed, and analyse the runs.
+
+  pixi run batch-sim --name baseline -n 30 --jobs 2
+  pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true
+  pixi run batch-sim --name no_recovery -n 30 --ekf gate_reset_count:=0
+
+Every run is a fresh launch: headless Gazebo, the EKF, then the zig-zag driver,
+recorded into its own bag with Gazebo's true pose as ground truth (so one bag is
+exactly one run). Run k gets seed --first-seed + 10 k, for the sonar dropouts and
+outliers, the water disturbances and Gazebo's sensor noise. The same seed in two
+conditions gives both the same disturbances, so they can be compared run by run
+(the timing, and so the exact readings, still differ a little).
+
+  --ekf ARG      launch argument for ekf_planar_sim.launch.py, e.g. use_no_sideslip:=true; repeatable
+  --driver ARG   parameter for zigzag_driver, e.g. yaw:=true; repeatable
+
+The other settings come from uwr_gazebo config/gazebo_7sonar.yaml and the EKF's
+yaml. Do not change them (or the code) while a batch, or a set of conditions to
+be compared, is running.
+
+Output, in kf_runs/batch/<name>_<date>/:
+  <seed>/ekf_sim_*/   the bag of that run
+  <seed>/*.log        what the sim, EKF and driver printed
+  manifest.csv        seed, bag, status and notes per run; the settings are in batch.txt
+and the analysis of all good runs in kf_runs/analysis/<date>/.
+
+--jobs N runs N sims at a time. Each has its own ROS domain (78, 79, ...), Gazebo
+partition and temporary folder, so they do not hear each other or a sim you have
+open. About 1.5 minutes per run, so 30 runs take about 45 / N minutes if the
+machine keeps up. An overloaded machine can drop sensor messages and change the
+results: compare N imu and N sonar in runs.csv with a --jobs 1 batch, and use the
+same --jobs for all conditions you compare. Do not run two batches at once.
+"""
+import argparse
+import concurrent.futures
+import csv
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = os.environ.get('PIXI_PROJECT_ROOT', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FIRST_DOMAIN = 78       # ROS_DOMAIN_ID of the first job; job j gets FIRST_DOMAIN + j
+READY_TIMEOUT = 120     # [s] for the sim, and then for the EKF's bias measurement
+DRIVER_TIMEOUT = 300    # [s] for the whole zig-zag run
+TAIL_WAIT = 8           # [s] recorded after the driver stops (the analysis uses 2 s of sim time)
+
+
+running = []                    # every launch and driver started, to stop them all on Ctrl+C
+running_lock = threading.Lock()
+stopping = threading.Event()
+
+
+def job_env(job, tmp):
+    """The environment of one job: apart from the other jobs and from your own sim."""
+    folder = os.path.join(tmp, str(job))
+    os.makedirs(folder)
+    # TMPDIR: sim.launch.py writes the bridge's config to a fixed name in the temporary folder
+    return dict(os.environ, ROS_DOMAIN_ID=str(FIRST_DOMAIN + job), GZ_PARTITION=f'uwr_batch_{job}',
+                TMPDIR=folder, PYTHONUNBUFFERED='1')
+
+
+def start(cmd, log, env):
+    """Start a command in its own process group, writing its output to log."""
+    with running_lock:
+        if stopping.is_set():
+            raise RuntimeError('stopped')
+        running.append(subprocess.Popen(cmd, stdout=open(log, 'w'), stderr=subprocess.STDOUT, env=env,
+                                        start_new_session=True))
+        return running[-1]
+
+
+def stop(proc, timeout=30):
+    """Ctrl+C a launch's process group and wait; kill whatever is left of the group."""
+    if proc is None:
+        return
+    for sig, wait in ((signal.SIGINT, timeout), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        end = time.time() + wait
+        while time.time() < end:
+            proc.poll()                      # reap, so the group can empty
+            try:
+                os.killpg(proc.pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.2)
+
+
+def stop_all():
+    """Stop everything still running, when the batch is stopped. The jobs are stopped
+    side by side; drivers first, then the EKFs, so the bags close while the sims run."""
+    stopping.set()                               # no more launches
+    for sig in (signal.SIGINT, signal.SIGTERM):  # a second Ctrl+C must not cut the clean-up short
+        signal.signal(sig, signal.SIG_IGN)
+    with running_lock:
+        procs = list(running)
+    for part, timeout in (('zigzag_driver', 5), ('ekf_planar_sim.launch.py', 30), ('sim.launch.py', 30)):
+        layer = [p for p in procs if part in p.args]
+        if layer:
+            with concurrent.futures.ThreadPoolExecutor(len(layer)) as pool:
+                list(pool.map(lambda p: stop(p, timeout), layer))
+
+
+def wait_for_log(path, text, proc):
+    """Wait until text appears in a log file."""
+    end = time.time() + READY_TIMEOUT
+    while time.time() < end:
+        with open(path, errors='replace') as f:
+            if text in f.read():
+                return
+        if proc.poll() is not None:
+            break
+        time.sleep(0.5)
+    raise RuntimeError(f'no "{text}" in {os.path.basename(path)}')
+
+
+def wait_for_imu(sim, env):
+    """Wait until the sim publishes IMU data. `ros2 topic echo` gives up at once while
+    the topic does not exist yet, so ask again until the time is up."""
+    end = time.time() + READY_TIMEOUT
+    while time.time() < end and sim.poll() is None:
+        try:
+            if subprocess.run(['ros2', 'topic', 'echo', '--once', '/imu/data'], env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(1)
+    raise RuntimeError('the sim published no IMU data (see sim.log)')
+
+
+def one_run(folder, seed, ekf_args, driver_args, env):
+    """One sim run into folder; returns (bag path, notes)."""
+    os.makedirs(folder)
+    logs = {name: os.path.join(folder, name + '.log') for name in ('sim', 'ekf', 'driver')}
+    sim = ekf = None
+    try:
+        sim = start(['ros2', 'launch', 'uwr_gazebo', 'sim.launch.py', 'gui:=false',
+                     'publish_gt:=true', f'seed:={seed}'], logs['sim'], env)
+        wait_for_imu(sim, env)
+        time.sleep(5)                        # let the spawned robot settle on the water
+        ekf = start(['ros2', 'launch', 'kalman_filter', 'ekf_planar_sim.launch.py',
+                     'ref_publish_gt:=false', f'bag_dir:={folder}', *ekf_args], logs['ekf'], env)
+        wait_for_log(logs['ekf'], 'gyro bias', ekf)     # printed when the still window is over
+        time.sleep(3)
+        command = ['ros2', 'run', 'uwr_gazebo', 'zigzag_driver', '--ros-args',
+                   '-p', 'use_sim_time:=true', '-p', f'seed:={seed}']
+        for arg in driver_args:
+            command += ['-p', arg]
+        driver = start(command, logs['driver'], env)
+        try:
+            if driver.wait(timeout=DRIVER_TIMEOUT) != 0:
+                raise RuntimeError('the driver failed (see driver.log)')
+        finally:
+            stop(driver, 5)
+        time.sleep(TAIL_WAIT)
+    finally:
+        stop(ekf)                            # first, so the bag is closed while the sim still runs
+        stop(sim)
+
+    bags = [d for d in os.listdir(folder) if d.startswith('ekf_sim_')
+            and os.path.exists(os.path.join(folder, d, 'metadata.yaml'))]
+    if len(bags) != 1:
+        raise RuntimeError('no closed bag')
+    with open(logs['driver'], errors='replace') as f:
+        driver_log = f.read()
+    with open(logs['ekf'], errors='replace') as f:
+        ekf_log = f.read()
+    notes = []
+    if 'legs done' not in driver_log:        # kept: the driver steers by the truth, so this is the water's doing
+        notes.append('driver did not finish all legs (see driver.log)')
+    notes += [f'{bias} not measured' for bias in ('gyro bias', 'accel bias', 'accel z bias')
+              if f'{bias} not measured' in ekf_log]
+    return os.path.join(folder, bags[0]), '; '.join(notes)
+
+
+def git_state():
+    """The commit the batch runs on, and whether the working tree differs from it."""
+    def git(*args):
+        return subprocess.run(['git', '-C', ROOT, *args], capture_output=True, text=True).stdout.strip()
+    return git('rev-parse', '--short', 'HEAD') + (' + uncommitted changes' if git('status', '--porcelain') else '')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--name', required=True, help='name of this condition, e.g. baseline')
+    parser.add_argument('-n', '--runs', type=int, default=30, help='number of runs (default 30)')
+    parser.add_argument('--first-seed', type=int, default=10, help='seed of the first run (default 10)')
+    parser.add_argument('--ekf', action='append', default=[], metavar='NAME:=VALUE')
+    parser.add_argument('--driver', action='append', default=[], metavar='NAME:=VALUE')
+    parser.add_argument('-j', '--jobs', type=int, default=1, help='sims run at the same time (default 1)')
+    args = parser.parse_args()
+    if not 1 <= args.jobs <= 20:
+        parser.error('--jobs must be 1 to 20')
+
+    batch = os.path.join(ROOT, 'kf_runs', 'batch', f"{args.name}_{time.strftime('%Y_%m_%d_%H_%M_%S')}")
+    os.makedirs(batch)
+    commit = git_state()
+    with open(os.path.join(batch, 'batch.txt'), 'w') as f:
+        f.write(f'command: {" ".join(sys.argv)}\ncommit: {commit}\n')
+    if commit.endswith('changes'):
+        print('note: uncommitted changes; commit before the runs you will report, so they can be repeated')
+    print(f'{args.runs} runs into {batch}')
+
+    # kill the launches (they are in their own process groups) when this script is stopped
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit('stopped'))
+
+    tmp = tempfile.mkdtemp(prefix='uwr_batch_')
+    free = queue.Queue()                             # environments not in use by a run
+    for job in range(args.jobs):
+        free.put(job_env(job, tmp))
+
+    def run(seed):
+        """One run on a free job; returns (manifest row, bag or None, wall time)."""
+        env = free.get()
+        began = time.time()
+        try:
+            bag, notes = one_run(os.path.join(batch, str(seed)), seed, args.ekf, args.driver, env)
+            return [seed, os.path.relpath(bag, batch), 'ok', notes], bag, time.time() - began
+        except Exception as error:                   # one bad run must not end the batch
+            return [seed, '', 'FAILED', str(error)], None, time.time() - began
+        finally:
+            free.put(env)
+
+    good = {}                                        # seed -> bag
+    with open(os.path.join(batch, 'manifest.csv'), 'w', newline='') as f:
+        manifest = csv.writer(f)
+        manifest.writerow(['seed', 'bag', 'status', 'notes'])
+        pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
+        try:                                         # spaced seeds: neighbouring ones share random streams
+            futures = [pool.submit(run, args.first_seed + 10 * k) for k in range(args.runs)]
+            for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
+                row, bag, took = future.result()
+                if bag:
+                    good[row[0]] = bag
+                manifest.writerow(row)               # in the order the runs end
+                f.flush()
+                print(f'run {done}/{args.runs} seed {row[0]}: {row[2]} {row[3]} ({took:.0f} s)', flush=True)
+        finally:
+            if sys.exc_info()[0]:                    # the batch was stopped
+                pool.shutdown(wait=False, cancel_futures=True)
+                stop_all()
+            pool.shutdown()
+            shutil.rmtree(tmp, ignore_errors=True)
+    good = [good[seed] for seed in sorted(good)]
+
+    if not good:
+        sys.exit(f'every run failed; see the logs in {batch}')
+    print(f'\n{len(good)} of {args.runs} runs recorded; analysing\n', flush=True)
+    code = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'analyze_ekf.py'),
+                           '--one-run-per-bag', '-g', args.name, *good]).returncode
+    print(f'\nTo compare conditions in one report:\n  pixi run analyze-ekf --one-run-per-bag '
+          f'-g {args.name} {os.path.relpath(batch, ROOT)}/*/ekf_sim_* -g OTHER kf_runs/batch/OTHER_*/*/ekf_sim_*')
+    sys.exit(code)
+
+
+if __name__ == '__main__':
+    main()

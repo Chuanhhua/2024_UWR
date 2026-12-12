@@ -18,7 +18,9 @@ have only /ekf_planar/odom, in the pool frame: it is scored as map, and there is
   pixi run analyze-ekf -g on kf_runs/ekf_sim_A kf_runs/ekf_sim_B -g off kf_runs/ekf_sim_C kf_runs/ekf_sim_D
 
 Runs: each bag is split into runs where the ground truth teleports (reset-run)
-or the EKF jumps back to its start. A run is evaluated from motion start
+or the EKF jumps (more than 0.3 m, which a recovery correction can also do). With
+--one-run-per-bag nothing is split: use it for bags recorded without reset-run,
+such as batch-sim's. A run is evaluated from motion start
 (ground-truth speed first above 0.05 m/s) to 2 s after the motion ends. Runs
 with less motion than --min-moving (default 5 s; aborted runs) are skipped, with a note.
 
@@ -46,7 +48,7 @@ analysis, with one folder per group (named by its -g label; "runs" without -g):
   kf_runs/analysis/<YYYY_MM_DD_HH_MM_SS>/
     errors.png                       x, y and heading error over time, every run overlaid
     <group>/runs.csv                 one row per run: bag, run, every metric, IMU bias
-    <group>/summary.csv              one row per metric: mean and 95 % CI over the runs
+    <group>/summary.csv              one row per metric: mean and 95 % CI over the runs, and median, min, max
     <group>/<bag>_run<N>_trajectory.png  top-down: ground truth, EKF, and EKF stretches without sonar updates
     <group>/<bag>_run<N>_axes.png        x, y and heading over time: truth vs EKF, and the error with
                                          the EKF's own +-2 sigma (from the odom covariance)
@@ -250,7 +252,7 @@ def score(est, truth, tm, tend, used_t):
                 sig=es[:, 4:7] * np.array([1.0, 1.0, 180 / np.pi]))  # std of x, y [m] and heading [deg]
 
 
-def analyse_bag(path, min_moving):
+def analyse_bag(path, min_moving, split=True):
     """Metrics for every run in one bag with at least min_moving s of motion (a list of dicts)."""
     ekf, odom, gt, imu, diag, map_to_odom = read(path)
     name = os.path.basename(os.path.normpath(path))
@@ -263,7 +265,8 @@ def analyse_bag(path, min_moving):
         gt_odom[:, 3] -= map_to_odom[2]
         gt_odom[:, 5] -= map_to_odom[3]
     runs = []
-    for k, (t0, t1) in enumerate(split_runs(gt, ekf)):
+    spans = split_runs(gt, ekf) if split else [(gt[0, 0], np.inf)]
+    for k, (t0, t1) in enumerate(spans):
         in_run = (gt[:, 0] >= t0) & (gt[:, 0] < t1)
         g = gt[in_run]
         e = ekf[(ekf[:, 0] >= t0) & (ekf[:, 0] < t1)]
@@ -406,6 +409,8 @@ def main():
                         help='pool size for the trajectory plot walls [m] (default 15 25, the sim pool)')
     parser.add_argument('--min-moving', type=float, default=5.0, metavar='S',
                         help='skip runs with less motion than this [s] (default 5)')
+    parser.add_argument('--one-run-per-bag', action='store_true',
+                        help='do not split bags into runs (for bags without reset-run in them)')
     args = parser.parse_args()
 
     groups = [(g[0], g[1:]) for g in args.group]
@@ -417,7 +422,7 @@ def main():
     results = []  # (group label, run dict)
     for label, bags in groups:
         for bag in bags:
-            results += [(label, r) for r in analyse_bag(bag, args.min_moving)]
+            results += [(label, r) for r in analyse_bag(bag, args.min_moving, not args.one_run_per_bag)]
     if not results:
         sys.exit('no runs with ground truth found')
 
@@ -432,7 +437,9 @@ def main():
         for lbl in labels:
             values = [r[key] for l, r in results if l == lbl]
             mean, half = mean_ci(values)
-            summary.append(dict(group=lbl, metric=key, runs=int(np.sum(~np.isnan(values))),
+            known = [v for v in values if not np.isnan(v)]
+            median, low, high = (np.median(known), min(known), max(known)) if known else (np.nan,) * 3
+            summary.append(dict(group=lbl, metric=key, runs=len(known), median=median, min=low, max=high,
                                 mean=mean, ci_half=half, ci_lo=mean - half, ci_hi=mean + half))
             cells.append(f'{mean:{fmt}}' + ('' if math.isnan(half) else f' ± {half:{fmt}} [{mean - half:{fmt}}, {mean + half:{fmt}}]'))
         rows[key] = (title, cells)
@@ -491,7 +498,7 @@ def main():
                 if label == lbl:
                     w.writerow([r[k] for k in run_keys])
         with open(os.path.join(group_dir, 'summary.csv'), 'w', newline='') as f:
-            w = csv.DictWriter(f, fieldnames=['metric', 'runs', 'mean', 'ci_half', 'ci_lo', 'ci_hi'])
+            w = csv.DictWriter(f, fieldnames=['metric', 'runs', 'mean', 'ci_half', 'ci_lo', 'ci_hi', 'median', 'min', 'max'])
             w.writeheader()
             for row in summary:
                 if row['group'] == lbl:

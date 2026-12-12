@@ -121,7 +121,7 @@ public:
     measure_accel_bias_ = declare_parameter("measure_accel_bias", false);
     const double bias_duration = declare_parameter("bias_duration", 2.0);
     gyro_bias_est_ = GyroBiasEstimator(bias_duration, ekf_.params().gyro_sigma);
-    accel_bias_est_ = AccelBiasEstimator(bias_duration, ekf_.params().accel_sigma);
+    accel_bias_est_ = AccelBiasEstimator(bias_duration, ekf_.params().accel_sigma, ekf_.params().accel_z_sigma);
     measuring_bias_ = measure_gyro_bias_ || measure_accel_bias_;
 
     // ----- output -----

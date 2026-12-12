@@ -164,3 +164,21 @@ TEST(AccelBiasEstimator, ResetStartsAFreshWindow)
     EXPECT_NEAR(r.bias_x, -0.05, 4 * std_err);
     EXPECT_NEAR(r.bias_y, 0.01, 4 * std_err);
 }
+
+// z has its own, wider limit: the jitter of a floating robot at rest must not
+// discard its bias, while real heaving still does. x and y are judged apart.
+TEST(AccelBias, VerticalJitterIsAllowedForZOnly)
+{
+  AccelBiasEstimator jitter(2.0, 0.05, 0.5), heaving(2.0, 0.05, 0.5);
+  for (int i = 0; i <= 200; ++i)
+  {
+    const double sign = i % 2 ? 1.0 : -1.0;
+    jitter.add(0.01 * i, 0.05, 0.0, 0.05 + 0.4 * sign);
+    heaving.add(0.01 * i, 0.05, 0.0, 0.05 + 2.0 * sign);
+  }
+  EXPECT_TRUE(jitter.result().ok_z);
+  EXPECT_NEAR(jitter.result().bias_z, 0.05, 0.01);
+  EXPECT_FALSE(heaving.result().ok_z);
+  EXPECT_TRUE(heaving.result().ok);
+}
+

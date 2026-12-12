@@ -61,4 +61,4 @@
     init_bias_sigma: 0.01            # start gyro bias uncertainty, std [rad/s] (only if the bias is not measured)
     measure_gyro_bias: true          # at start and after ~/reset, keep the robot still while the gyro bias is measured (starting value of the bias state)
     measure_accel_bias: true         # in the same still window, measure the levelled accel x / y bias (a fixed value, subtracted before predict; ~0 in the sim, whose IMU has no bias)
-    bias_duration: 2.0               # how long the still window lasts [s]; the start pose is held meanwhile
+    bias_duration: 5.0               # how long the still window lasts [s]; the start pose is held meanwhile. Gazebo's z accel jitters by ~0.4 m/s^2, and 5 s averages that to ~0.013 of its 0.05 bias

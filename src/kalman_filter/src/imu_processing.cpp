@@ -66,8 +66,8 @@ GyroBiasEstimator::Result GyroBiasEstimator::result() const
 
 // ----- accelerometer -----
 
-AccelBiasEstimator::AccelBiasEstimator(double duration, double accel_sigma)
-    : duration_(duration), accel_sigma_(accel_sigma) {}
+AccelBiasEstimator::AccelBiasEstimator(double duration, double accel_sigma, double accel_z_sigma)
+    : duration_(duration), accel_sigma_(accel_sigma), accel_z_sigma_(accel_z_sigma) {}
 
 void AccelBiasEstimator::reset()
 {
@@ -106,6 +106,6 @@ AccelBiasEstimator::Result AccelBiasEstimator::result() const
   const MeanStd z = mean_std(zs_);
   r.bias_z = z.mean;
   r.std_z = z.std;
-  r.ok_z = r.std_z <= 3.0 * accel_sigma_;
+  r.ok_z = r.std_z <= 3.0 * accel_z_sigma_;
   return r;
 }
