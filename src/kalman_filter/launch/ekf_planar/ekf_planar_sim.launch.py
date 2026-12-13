@@ -15,7 +15,7 @@ truth for zigzag_driver yaw:=true (45 / 135 deg legs).
 
 Every launch is recorded: bag_recorder records the EKF output
 (pose in the map and odom frames), ground truth,
-IMU, sonars, the reference position (/pose_ref), TF and clock from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
+IMU, sonars, the reference position (/pose_ref), TF, clock and /run_in_progress from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
 closes the bag, so each launch is one bag (runs restarted with reset-run share it).
 
 Settings come from two files:
@@ -98,6 +98,7 @@ def generate_launch_description():
                     "/imu/data",
                     "/tf",
                     "/tf_static",
+                    "/run_in_progress",
                     "/clock",
                 ],
                 "regex": "/sonar/.*",

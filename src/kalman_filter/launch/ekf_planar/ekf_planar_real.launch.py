@@ -14,8 +14,9 @@ publishes /ekf_planar/map_pose (pool frame, "map"), /ekf_planar/odom (the "odom"
 the EKF started), /ekf_planar/sonar_diagnostics and TF map -> odom -> base_link.
 
 Every launch is recorded: bag_recorder records the EKF output,
-IMU, sonars and TF from launch into kf_runs/ekf_real_<date>/. Ctrl+C closes
-the bag, so each launch is one bag.
+IMU, sonars, TF and /run_in_progress from launch into kf_runs/ekf_real_<date>/. Ctrl+C
+closes the bag, so each launch is one bag. Mark each run in it with
+pixi run mark-run (Ctrl+C ends the run).
 """
 
 import os
@@ -72,6 +73,7 @@ def generate_launch_description():
                     "/imu/data",
                     "/tf",
                     "/tf_static",
+                    "/run_in_progress",
                 ],
                 "regex": "/sonar/.*",
             }

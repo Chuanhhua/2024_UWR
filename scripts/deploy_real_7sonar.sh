@@ -7,7 +7,8 @@
 #            map -> odom -> base_link) and records
 #            a bag of the EKF output, IMU, sonars and TF into kf_runs/ekf_real_*
 #            (Ctrl+C closes the bag, one bag per launch)
-# Start the drivers, then kf.
+# Start the drivers, then kf. Mark each run with `pixi run mark-run` in a free
+# pane (Ctrl+C ends the run); analyze-ekf evaluates that stretch of the bag.
 # Run from a normal terminal (not pixi):
 #   scripts/deploy_real_7sonar.sh [session-name]   (default: uwr-real-7sonar)
 # Ctrl+q inside the session stops everything cleanly.

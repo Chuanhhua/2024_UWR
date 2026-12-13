@@ -15,14 +15,20 @@ have only /ekf_planar/odom, in the pool frame: it is scored as map, and there is
 
   pixi run analyze-ekf kf_runs/ekf_sim_A                     # one run: a short report
   pixi run analyze-ekf kf_runs/ekf_sim_A kf_runs/ekf_sim_B kf_runs/ekf_sim_C
+  pixi run analyze-ekf --paper kf_runs/ekf_sim_A            # also IEEE figures for a paper
   pixi run analyze-ekf -g on kf_runs/ekf_sim_A kf_runs/ekf_sim_B -g off kf_runs/ekf_sim_C kf_runs/ekf_sim_D
 
-Runs: each bag is split into runs where the ground truth teleports (reset-run)
+Runs: a run is evaluated from true to false on /run_in_progress (published by the
+zig-zag driver, or by hand with pixi run mark-run). A bag that ends before the
+false is evaluated to its end. Runs shorter than --min-moving (default 5 s;
+aborted runs) are skipped, with a note.
+
+Bags without /run_in_progress are split where the ground truth teleports (reset-run)
 or the EKF jumps (more than 0.3 m, which a recovery correction can also do). With
 --one-run-per-bag nothing is split: use it for bags recorded without reset-run,
 such as batch-sim's. A run is evaluated from motion start
-(ground-truth speed first above 0.05 m/s) to 2 s after the motion ends. Runs
-with less motion than --min-moving (default 5 s; aborted runs) are skipped, with a note.
+(ground-truth speed first above 0.05 m/s) to 2 s after the motion ends, and
+--min-moving applies to the length of the motion.
 
 Per run (position metrics once per frame; odom ones are named odom_* in the CSVs)
   RMSE x / y      position RMSE per axis (map: x across the pool, y along it), Eq. 7
@@ -46,7 +52,9 @@ Per group (the runs given after one -g, or all bags without -g)
 Every analysis saves everything in a new folder named after the time of the
 analysis, with one folder per group (named by its -g label; "runs" without -g):
   kf_runs/analysis/<YYYY_MM_DD_HH_MM_SS>/
+    report.txt                       the command and everything printed in the terminal
     errors.png                       x, y and heading error over time, every run overlaid
+    paper/                           with --paper: the same, the axes and trajectories as IEEE PDFs
     <group>/runs.csv                 one row per run: bag, run, every metric, IMU bias
     <group>/summary.csv              one row per metric: mean and 95 % CI over the runs, and median, min, max
     <group>/<bag>_run<N>_trajectory.png  top-down: ground truth, EKF, and EKF stretches without sonar updates
@@ -57,10 +65,13 @@ analysis, with one folder per group (named by its -g label; "runs" without -g):
 Bags without /pose_topic_gt (real-robot bags) have no ground truth and are skipped.
 """
 import argparse
+import contextlib
 import csv
+import io
 import math
 import os
 import re
+import shlex
 import time
 import sys
 
@@ -72,12 +83,17 @@ from scipy import stats
 
 MAP, ODOM, GT, IMU = '/ekf_planar/map_pose', '/ekf_planar/odom', '/pose_topic_gt', '/imu/data'
 TF_STATIC = '/tf_static'
+RUN = '/run_in_progress'
 DIAG = ('/ekf_planar/sonar_diagnostics', '/ekf_planar/sonar_diag')  # current name, and the name in older bags
 MOVING_SPEED = 0.05  # [m/s] ground-truth speed that counts as moving
-TAIL = 2.0  # [s] evaluated after the motion ends
+TAIL = 2.0  # [s] evaluated after the motion ends (bags without /run_in_progress)
 TRUTH_GAP = 0.2  # [s] EKF samples farther than this from any ground-truth sample are not scored
 TELEPORT_SPEED = 1.5  # [m/s] a ground-truth jump faster than this is a reset, not motion after a gap
 SONAR_GAP = 0.5  # [s] trajectory plot: EKF stretches this long after the last used sonar update are highlighted
+TRUTH_COLOUR, EKF_COLOUR, NO_SONAR_COLOUR = '#2a78d6', '#eb6834', '#4a3aa7'
+# errors.png: one colour per run, solid then dashed (told apart with colour blindness too)
+RUN_COLOURS = ('#2a78d6', '#eb6834', '#4a3aa7', '#1baf7a')
+RUN_STYLES = ('-', '--')
 
 # (key, column title, format) for the per-run table and the group summary, in order
 METRICS = [
@@ -126,18 +142,25 @@ def pose_row(m):
 
 def read(path):
     """One bag: EKF pose in map and in odom, ground truth, IMU (header time), sonar diagnostics
-    (receive time) and map -> odom as (x, y, yaw, z); odom is empty and map -> odom None without them."""
+    (receive time) and map -> odom as (x, y, yaw, z); odom is empty and map -> odom None without them.
+    Then the run signal as (receive time, true / false), and the EKF's (receive time, header time)
+    pairs to convert one time into the other."""
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=path, storage_id='mcap'), rosbag2_py.ConverterOptions('cdr', 'cdr'))
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    wanted = [t for t in (MAP, ODOM, GT, IMU, TF_STATIC, *DIAG) if t in types]
+    wanted = [t for t in (MAP, ODOM, GT, IMU, TF_STATIC, RUN, *DIAG) if t in types]
     reader.set_filter(rosbag2_py.StorageFilter(topics=wanted))
     ekf, odom, gt, imu, diag = [], [], [], [], []
-    static, frames = {}, None
+    static = {}
+    signals, clock = [], []
     while reader.has_next():
         topic, data, recv = reader.read_next()
         m = deserialize_message(data, get_message(types[topic]))
-        if topic == MAP:
+        if topic in (MAP, ODOM):
+            clock.append((recv * 1e-9, stamp(m.header)))
+        if topic == RUN:
+            signals.append((recv * 1e-9, m.data))
+        elif topic == MAP:
             ekf.append(pose_row(m))
             map_frame = m.header.frame_id
         elif topic == ODOM:
@@ -166,7 +189,8 @@ def read(path):
             print(f'{path}: no static TF {map_frame} -> {odom_frame}, odom frame not scored', file=sys.stderr)
             odom = []
     as_array = lambda rows, cols: np.array(sorted(rows)) if rows else np.empty((0, cols))
-    return as_array(ekf, 9), as_array(odom, 9), as_array(gt, 6), as_array(imu, 3), as_array(diag, 3), map_to_odom
+    return (as_array(ekf, 9), as_array(odom, 9), as_array(gt, 6), as_array(imu, 3), as_array(diag, 3), map_to_odom,
+            sorted(signals), as_array(clock, 2))
 
 
 def into_frame(xy, frame):
@@ -187,6 +211,18 @@ def split_runs(gt, ekf):
             cuts.append(ekf[i + 1, 0])
     cuts = sorted(cuts) + [max(gt[-1, 0], ekf[-1, 0]) + 1]
     return list(zip(cuts[:-1], cuts[1:]))
+
+
+def signalled_runs(signals):
+    """[start, end] receive times of the runs on /run_in_progress; end is None without a false."""
+    runs = []
+    for t, running in signals:
+        is_open = bool(runs) and runs[-1][1] is None
+        if running and not is_open:
+            runs.append([t, None])
+        elif not running and is_open:
+            runs[-1][1] = t
+    return runs
 
 
 def truth_speed(g):
@@ -213,19 +249,23 @@ def wrap(a):
 
 def score(est, truth, tm, tend, used_t):
     """Errors of one run's estimate against the ground truth, both in the same frame, over the
-    window tm .. tend (None if no sample has ground truth). used_t: times of the used sonar updates."""
+    window tm .. tend (None if no sample has ground truth). used_t: times of the used sonar updates.
+    The metrics use only the samples with ground truth. The series for the plots keep every EKF
+    sample, with NaN for the truth and the error where there is none."""
     es = est[(est[:, 0] >= tm) & (est[:, 0] <= tend)]
     covered = near_truth(es[:, 0], truth[:, 0])
     truth_pct = 100.0 * covered.mean() if len(es) else 0.0
-    es = es[covered]
-    if len(es) == 0:
+    if not covered.any():
         return None
     gx = np.interp(es[:, 0], truth[:, 0], truth[:, 1])
     gy = np.interp(es[:, 0], truth[:, 0], truth[:, 2])
     gpsi = np.interp(es[:, 0], truth[:, 0], np.unwrap(truth[:, 3]))
+    for series in (gx, gy, gpsi):
+        series[~covered] = np.nan
     ex, ey = es[:, 1] - gx, es[:, 2] - gy
     exy = np.hypot(ex, ey)
     eh = np.degrees(wrap(es[:, 3] - gpsi))
+    psi = np.degrees(np.unwrap(es[:, 3]))
     # z has gaps of its own: only the samples near a true z are scored, nan elsewhere
     known = truth[np.isfinite(truth[:, 5])]
     gz = np.full(len(es), np.nan)
@@ -238,23 +278,24 @@ def score(est, truth, tm, tend, used_t):
     last = np.searchsorted(used_t, es[:, 0], side='right') - 1
     no_sonar = (last < 0) | (es[:, 0] - used_t[np.maximum(last, 0)] > SONAR_GAP) if len(used_t) else np.ones(len(es), bool)
     in_window = (truth[:, 0] >= tm) & (truth[:, 0] <= tend)
-    return dict(rmse_x=np.sqrt(np.mean(ex ** 2)), rmse_y=np.sqrt(np.mean(ey ** 2)),
-                rmse_xy=np.sqrt(np.mean(exy ** 2)),
-                var_x=np.var(ex), var_y=np.var(ey),
-                max_x=np.abs(ex).max(), max_y=np.abs(ey).max(), final=exy[-1],
-                hdg_rmse=np.sqrt(np.mean(eh ** 2)), truth_pct=truth_pct,
+    sx, sy, sxy, sh = (v[covered] for v in (ex, ey, exy, eh))  # the scored samples
+    return dict(rmse_x=np.sqrt(np.mean(sx ** 2)), rmse_y=np.sqrt(np.mean(sy ** 2)),
+                rmse_xy=np.sqrt(np.mean(sxy ** 2)),
+                var_x=np.var(sx), var_y=np.var(sy),
+                max_x=np.abs(sx).max(), max_y=np.abs(sy).max(), final=sxy[-1],
+                hdg_rmse=np.sqrt(np.mean(sh ** 2)), truth_pct=truth_pct,
                 rmse_z=np.sqrt(np.mean(ez_known ** 2)) if len(ez_known) else np.nan,
                 max_z=np.abs(ez_known).max() if len(ez_known) else np.nan,
                 gz=gz, ekf_z=es[:, 7], ez=ez, sig_z=es[:, 8],
                 t=es[:, 0] - tm, ex=ex, ey=ey, eh=eh,
-                ekf_xy=es[:, 1:3], gt_xy=truth[in_window, 1:3], no_sonar=no_sonar,
-                gx=gx, gy=gy, ex_psi=np.degrees(np.unwrap(es[:, 3])), g_psi=np.degrees(gpsi),
+                ekf_xy=es[:, 1:3], gt_t=truth[in_window, 0], gt_xy=truth[in_window, 1:3], no_sonar=no_sonar,
+                gx=gx, gy=gy, ex_psi=psi, g_psi=psi - eh,  # truth heading on the EKF's turn count
                 sig=es[:, 4:7] * np.array([1.0, 1.0, 180 / np.pi]))  # std of x, y [m] and heading [deg]
 
 
 def analyse_bag(path, min_moving, split=True):
-    """Metrics for every run in one bag with at least min_moving s of motion (a list of dicts)."""
-    ekf, odom, gt, imu, diag, map_to_odom = read(path)
+    """Metrics for every run in one bag that is at least min_moving s long (a list of dicts)."""
+    ekf, odom, gt, imu, diag, map_to_odom, signals, clock = read(path)
     name = os.path.basename(os.path.normpath(path))
     if len(gt) == 0:
         print(f'{name}: no {GT} (real-robot bag?), skipped', file=sys.stderr)
@@ -264,20 +305,48 @@ def analyse_bag(path, min_moving, split=True):
         gt_odom[:, 1:3] = into_frame(gt[:, 1:3], map_to_odom)
         gt_odom[:, 3] -= map_to_odom[2]
         gt_odom[:, 5] -= map_to_odom[3]
+    # one window per run: (run number, data from t0, start tm, end tend, data up to t1)
+    windows = []
+    cuts = split_runs(gt, ekf) if split else [(gt[0, 0], np.inf)]
+    if signals:
+        previous_end = imu[0, 0] if len(imu) else gt[0, 0]
+        for k, (on, off) in enumerate(signalled_runs(signals)):
+            tm = np.interp(on, clock[:, 0], clock[:, 1])
+            if off is None:
+                print(f'{name} run {k + 1}: no false on {RUN}, evaluated to the end of the bag', file=sys.stderr)
+                tend = clock[-1, 1]
+            else:
+                tend = np.interp(off, clock[:, 0], clock[:, 1])
+            # the still start: since the previous run, or the reset-run after it
+            t0 = max([previous_end] + [c for c, _ in cuts if c <= tm])
+            previous_end = tend
+            if tend - tm < min_moving:
+                print(f'{name} run {k + 1}: only {tend - tm:.1f} s long (aborted?), skipped', file=sys.stderr)
+                continue
+            windows.append((k + 1, t0, tm, tend, tend + TRUTH_GAP))
+    else:
+        print(f'{name}: no {RUN}, runs found from the motion', file=sys.stderr)
+        for k, (t0, t1) in enumerate(cuts):
+            g = gt[(gt[:, 0] >= t0) & (gt[:, 0] < t1)]
+            if len(g) < 50:
+                continue
+            moving = np.where(truth_speed(g) > MOVING_SPEED)[0]
+            if len(moving) == 0:
+                continue
+            tm, tend = g[moving[0], 0], g[moving[-1], 0] + TAIL
+            if tend - TAIL - tm < min_moving:
+                print(f'{name} run {k + 1}: only {tend - TAIL - tm:.1f} s of motion (aborted?), skipped', file=sys.stderr)
+                continue
+            windows.append((k + 1, t0, tm, tend, t1))
+
     runs = []
-    spans = split_runs(gt, ekf) if split else [(gt[0, 0], np.inf)]
-    for k, (t0, t1) in enumerate(spans):
-        in_run = (gt[:, 0] >= t0) & (gt[:, 0] < t1)
+    for number, t0, tm, tend, t1 in windows:
+        in_run = (gt[:, 0] >= min(t0, tm)) & (gt[:, 0] < t1)
         g = gt[in_run]
         e = ekf[(ekf[:, 0] >= t0) & (ekf[:, 0] < t1)]
         if len(g) < 50 or len(e) < 50:
-            continue
-        moving = np.where(truth_speed(g) > MOVING_SPEED)[0]
-        if len(moving) == 0:
-            continue
-        tm, tend = g[moving[0], 0], g[moving[-1], 0] + TAIL
-        if tend - TAIL - tm < min_moving:
-            print(f'{name} run {k + 1}: only {tend - TAIL - tm:.1f} s of motion (aborted?), skipped', file=sys.stderr)
+            if signals:
+                print(f'{name} run {number}: too little ground truth or EKF output, skipped', file=sys.stderr)
             continue
 
         # sonar diagnostics have no header: window them in receive time, via the ground truth's receive times
@@ -291,7 +360,7 @@ def analyse_bag(path, min_moving, split=True):
         n_sonar = int((d[:, 2] > 0.5).sum())
         n_imu = int(((imu[:, 0] >= tm) & (imu[:, 0] <= tend)).sum())
         still = imu[(imu[:, 0] > t0 + 0.5) & (imu[:, 0] < tm - 0.2)]
-        r.update(bag=name, run=k + 1, moving_s=tend - TAIL - tm,
+        r.update(bag=name, run=number, run_s=tend - tm,
                  n_sonar=n_sonar, n_imu=n_imu,
                  sonar_pct=100.0 * n_sonar / max(n_sonar + n_imu, 1),
                  bias_ax=still[:, 1].mean() if len(still) > 20 else float('nan'),
@@ -323,20 +392,19 @@ def plot_axes(r, label, path, frame):
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
-    t = r['t']
-    psi = r['ex_psi'] + 360.0 * np.round((r['g_psi'] - r['ex_psi']) / 360.0)  # same turn count as the truth
     rows = [(AXES[frame][0], r['gx'], r['ekf_xy'][:, 0], r['ex'], r['sig'][:, 0]),
             (AXES[frame][1], r['gy'], r['ekf_xy'][:, 1], r['ey'], r['sig'][:, 1]),
-            ('heading [deg]', r['g_psi'], psi, r['eh'], r['sig'][:, 2]),
+            ('heading [deg]', r['g_psi'], r['ex_psi'], r['eh'], r['sig'][:, 2]),
             ('z, up [m]', r['gz'], r['ekf_z'], r['ez'], r['sig_z'])]
     fig, ax = plt.subplots(4, 2, figsize=(13, 11), sharex=True)
+    t = r['t']
     for i, (name, truth, est, err, sig) in enumerate(rows):
         a, b = ax[i, 0], ax[i, 1]
-        a.plot(t, truth, color='k', lw=2, label='ground truth')
-        a.plot(t, est, color='tab:blue', lw=1.2, label='EKF')
+        a.plot(t, truth, color=TRUTH_COLOUR, lw=1.2, label='ground truth')
+        a.plot(t, est, color=EKF_COLOUR, lw=1.2, label='EKF')
         a.set_ylabel(name)
-        b.fill_between(t, -2 * sig, 2 * sig, color='tab:blue', alpha=0.15, label='EKF ±2σ')
-        b.plot(t, err, color='tab:blue', lw=1.2, label='error (EKF − truth)')
+        b.fill_between(t, -2 * sig, 2 * sig, color=EKF_COLOUR, alpha=0.2, label='EKF ±2σ')
+        b.plot(t, err, color=EKF_COLOUR, lw=1.2, label='error (EKF − truth)')
         b.axhline(0, color='k', lw=0.5)
         b.set_ylabel(name.replace('[', 'error ['))
         scored = np.isfinite(err) & (sig > 0)
@@ -345,7 +413,7 @@ def plot_axes(r, label, path, frame):
                transform=b.transAxes, va='top', fontsize=8)
         for c in (a, b):  # shade stretches without sonar updates
             c.fill_between(t, 0, 1, where=r['no_sonar'], transform=c.get_xaxis_transform(),
-                           color='tab:red', alpha=0.12, lw=0, label=f'no sonar update > {SONAR_GAP:g} s')
+                           color=NO_SONAR_COLOUR, alpha=0.12, lw=0, label=f'no sonar update > {SONAR_GAP:g} s')
             c.grid(alpha=0.3)
     ax[0, 0].legend(fontsize=8, loc='best')
     ax[0, 1].legend(fontsize=8, loc='lower left')
@@ -358,6 +426,20 @@ def plot_axes(r, label, path, frame):
     plt.close(fig)
 
 
+def pool_view(r, pool, frame):
+    """The pool walls as a closed line, and the lower and upper corner of a trajectory plot."""
+    width, length = pool
+    walls = np.array([(0, 0), (width, 0), (width, length), (0, length), (0, 0)], dtype=float)
+    if frame == 'odom':
+        walls = into_frame(walls, r['map_to_odom'])
+    # zoom on the run (1 m margin), but show any wall within 3 m of it (the walls the sonars see)
+    pts = np.vstack([r['gt_xy'], r['ekf_xy']])
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    wall_lo, wall_hi = walls.min(axis=0), walls.max(axis=0)
+    return (walls, np.where(lo - wall_lo < 3.0, wall_lo - 0.5, lo - 1.0),
+            np.where(wall_hi - hi < 3.0, wall_hi + 0.5, hi + 1.0))
+
+
 def plot_trajectory(r, label, path, pool, frame):
     """Top-down pool view of one run: ground truth, EKF, and EKF stretches without sonar updates."""
     import matplotlib
@@ -366,26 +448,19 @@ def plot_trajectory(r, label, path, pool, frame):
 
     gt, ekf = r['gt_xy'], r['ekf_xy']
     fig, ax = plt.subplots(figsize=(7, 7))
-    width, length = pool
-    walls = np.array([(0, 0), (width, 0), (width, length), (0, length), (0, 0)], dtype=float)
-    if frame == 'odom':
-        walls = into_frame(walls, r['map_to_odom'])
+    walls, view_lo, view_hi = pool_view(r, pool, frame)
     ax.plot(walls[:, 0], walls[:, 1], color='0.3', lw=3, label='pool walls')
-    ax.plot(gt[:, 0], gt[:, 1], color='k', lw=2, label='ground truth')
-    ax.plot(ekf[:, 0], ekf[:, 1], color='tab:blue', lw=1.5, label='EKF')
+    # a NaN wherever the truth has a gap, so that no line is drawn across it
+    gt_line = np.insert(gt, np.where(np.diff(r['gt_t']) > TRUTH_GAP)[0] + 1, np.nan, axis=0)
+    ax.plot(gt_line[:, 0], gt_line[:, 1], color=TRUTH_COLOUR, lw=1.5, label='ground truth')
+    ax.plot(ekf[:, 0], ekf[:, 1], color=EKF_COLOUR, lw=1.5, label='EKF')
     gap = np.where(r['no_sonar'][:, None], ekf, np.nan)  # NaN breaks the line outside the gaps
-    ax.plot(gap[:, 0], gap[:, 1], color='tab:red', lw=3, alpha=0.6,
+    ax.plot(gap[:, 0], gap[:, 1], color=NO_SONAR_COLOUR, lw=3, alpha=0.7,
             label=f'EKF, no sonar update for > {SONAR_GAP:g} s')
     ax.plot(*gt[0], 'o', color='tab:green', ms=9, label='start')
-    ax.plot(*gt[-1], 's', color='k', ms=8, label='end (truth)')
-    ax.plot(*ekf[-1], 's', color='tab:blue', ms=8, label='end (EKF)')
+    ax.plot(*gt[-1], 's', color=TRUTH_COLOUR, ms=8, label='end (truth)')
+    ax.plot(*ekf[-1], 's', color=EKF_COLOUR, ms=8, label='end (EKF)')
 
-    # zoom on the run (1 m margin), but show any wall within 3 m of it (the walls the sonars see)
-    pts = np.vstack([gt, ekf])
-    lo, hi = pts.min(axis=0), pts.max(axis=0)
-    wall_lo, wall_hi = walls.min(axis=0), walls.max(axis=0)
-    view_lo = np.where(lo - wall_lo < 3.0, wall_lo - 0.5, lo - 1.0)
-    view_hi = np.where(wall_hi - hi < 3.0, wall_hi + 0.5, hi + 1.0)
     ax.set_xlim(view_lo[0], view_hi[0])
     ax.set_ylim(view_lo[1], view_hi[1])
     ax.set_aspect('equal')
@@ -400,6 +475,20 @@ def plot_trajectory(r, label, path, pool, frame):
     plt.close(fig)
 
 
+class Tee:
+    """A text stream that also writes everything into a second one."""
+
+    def __init__(self, stream, copy):
+        self.stream, self.copy = stream, copy
+
+    def write(self, text):
+        self.copy.write(text)
+        return self.stream.write(text)
+
+    def flush(self):
+        self.stream.flush()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('bags', nargs='*', help='bag folders, all in one group')
@@ -408,11 +497,22 @@ def main():
     parser.add_argument('--pool', nargs=2, type=float, default=[15.0, 25.0], metavar=('WIDTH', 'LENGTH'),
                         help='pool size for the trajectory plot walls [m] (default 15 25, the sim pool)')
     parser.add_argument('--min-moving', type=float, default=5.0, metavar='S',
-                        help='skip runs with less motion than this [s] (default 5)')
+                        help='skip runs shorter than this [s] (default 5)')
+    parser.add_argument('--paper', action='store_true',
+                        help='also save IEEE column-width PDF figures in paper/')
     parser.add_argument('--one-run-per-bag', action='store_true',
-                        help='do not split bags into runs (for bags without reset-run in them)')
+                        help=f'bags without {RUN} only: do not split them into runs')
     args = parser.parse_args()
 
+    printed = io.StringIO()  # everything shown in the terminal, saved next to the graphs
+    with contextlib.redirect_stdout(Tee(sys.stdout, printed)), contextlib.redirect_stderr(Tee(sys.stderr, printed)):
+        out_dir = analyse(args, parser)
+    with open(os.path.join(out_dir, 'report.txt'), 'w') as f:
+        f.write(f"analyze-ekf {shlex.join(sys.argv[1:])}\n\n{printed.getvalue()}")
+
+
+def analyse(args, parser):
+    """Score the bags, print the report and save the CSVs and plots; returns the output folder."""
     groups = [(g[0], g[1:]) for g in args.group]
     if args.bags:
         groups.insert(0, ('runs', args.bags))
@@ -447,7 +547,7 @@ def main():
     if len(results) == 1:
         # one run: a short vertical report (a group summary would only repeat it)
         _, r = results[0]
-        print(f"{r['bag']} run {r['run']}: {r['moving_s']:.1f} s of motion")
+        print(f"{r['bag']} run {r['run']}: {r['run_s']:.1f} s evaluated")
         units = dict(rmse_x='m', rmse_y='m', rmse_xy='m', var_x='m^2', var_y='m^2', max_x='m', max_y='m',
                      final='m', hdg_rmse='deg', ce='m per sonar update', truth_pct='% of EKF samples scored', sonar_pct='% of measurements')
         if has_odom:
@@ -463,9 +563,9 @@ def main():
         gw = max(8, max(len(l) for l, _ in results) + 2)  # group column fits the longest label
         for name, metrics in tables:
             print(f'{name}:')
-            print(f"{'group':<{gw}}{'bag':<36}{'run':>4}{'moving s':>9}" + ''.join(f'{t:>10}' for _, t, _ in metrics))
+            print(f"{'group':<{gw}}{'bag':<36}{'run':>4}{'run s':>9}" + ''.join(f'{t:>10}' for _, t, _ in metrics))
             for label, r in results:
-                print(f"{label:<{gw}}{r['bag']:<36}{r['run']:>4}{r['moving_s']:>9.1f}"
+                print(f"{label:<{gw}}{r['bag']:<36}{r['run']:>4}{r['run_s']:>9.1f}"
                       + ''.join(f'{r[k]:>10{f}}' for k, _, f in metrics))
             print()
         print('(m, deg; CE in m per sonar update; still-start accel bias per run is in the runs CSV)')
@@ -488,7 +588,7 @@ def main():
     group_dirs = {lbl: os.path.join(out_dir, re.sub(r'[^A-Za-z0-9_.-]+', '_', lbl)) for lbl in labels}  # label as a safe folder name
 
     # per group: runs.csv, summary.csv
-    run_keys = ['bag', 'run', 'moving_s'] + [k for _, metrics in tables for k, _, _ in metrics] + ['bias_ax', 'bias_ay']
+    run_keys = ['bag', 'run', 'run_s'] + [k for _, metrics in tables for k, _, _ in metrics] + ['bias_ax', 'bias_ay']
     for lbl, group_dir in group_dirs.items():
         os.makedirs(group_dir, exist_ok=True)
         with open(os.path.join(group_dir, 'runs.csv'), 'w', newline='') as f:
@@ -512,7 +612,6 @@ def main():
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    colours = {lbl: plt.cm.tab10(i % 10) for i, lbl in enumerate(labels)}  # one colour per group, a thin line per run
     for frame, runs in views.items():
         suffix = '' if frame == 'map' else '_' + frame
         # per run, in its group folder: trajectory and per-axis plots
@@ -523,25 +622,44 @@ def main():
 
         # every run overlaid: errors.png / errors_odom.png
         fig, ax = plt.subplots(4, 1, figsize=(10, 11), sharex=True)
-        for lbl in labels:
-            ax[0].plot([], [], color=colours[lbl], lw=2, label=f"{lbl} ({sum(l == lbl for l, _ in runs)} runs)")
+        # a colour and line style per run; too many runs to tell apart: per group
+        per_run = len(results) <= len(RUN_COLOURS) * len(RUN_STYLES)
         for label, r in runs:
+            if per_run:  # by the run's place in results, so it looks the same in both frames
+                i = next(i for i, (_, m) in enumerate(results) if (m['bag'], m['run']) == (r['bag'], r['run']))
+                name = (f'{label}: ' if len(labels) > 1 else '') + f"{r['bag']} run {r['run']}"
+            else:
+                i = labels.index(label)
+                name = f"{label} ({sum(l == label for l, _ in runs)} runs)"
+            style = dict(color=RUN_COLOURS[i % len(RUN_COLOURS)],
+                         ls=RUN_STYLES[i // len(RUN_COLOURS) % len(RUN_STYLES)])
             for a, key in zip(ax, ('ex', 'ey', 'eh', 'ez')):
-                a.plot(r['t'], r[key], color=colours[label], lw=1, alpha=0.8)
+                a.plot(r['t'], r[key], lw=1, alpha=0.85, label=name, **style)
         for a, ylabel in zip(ax, [f'{AXES[frame][0][:-4]} error [m]', f'{AXES[frame][1][:-4]} error [m]', 'heading error [deg]', 'z error [m]']):
             a.set_ylabel(ylabel)
             a.axhline(0, color='k', lw=0.5)
             a.grid(alpha=0.3)
         ax[0].set_title(f'{frame} frame')
         ax[3].set_xlabel('time since motion start [s]')
-        ax[0].legend(fontsize=8)
-        fig.tight_layout()
+        handles = dict((h.get_label(), h) for h in ax[0].lines if not h.get_label().startswith('_'))
+        legend = fig.legend(handles.values(), handles.keys(), fontsize=8, ncol=2, loc='lower center')
+        for h in legend.legend_handles:
+            h.set_linewidth(2.5)
+        rows_used = (len(handles) + 1) // 2
+        fig.tight_layout(rect=(0, (0.2 * rows_used + 0.1) / 11, 1, 1))  # room below for the legend
         fig.savefig(os.path.join(out_dir, f'errors{suffix}.png'), dpi=110)
         plt.close(fig)
 
+    if args.paper:
+        import paper_plots
+        print('\npaper figures (paper/*.pdf), runs numbered as:')
+        print(paper_plots.save_all(out_dir, results, views, labels, args.pool))
+
     print(f"\nsaved in {out_dir}/: errors.png, and per group ({', '.join(os.path.basename(d) + '/' for d in group_dirs.values())}) "
           f"runs.csv, summary.csv and each run's _trajectory.png / _axes.png"
-          + (', and the odom-frame plots (*_odom.png)' if has_odom else ''))
+          + (', and the odom-frame plots (*_odom.png)' if has_odom else '')
+          + '; this output is in report.txt')
+    return out_dir
 
 if __name__ == '__main__':
     main()

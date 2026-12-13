@@ -26,6 +26,7 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>               <!-- zigzag_driver: ground truth in -->
   <exec_depend>ros_gz_interfaces</exec_depend>      <!-- zigzag_driver: EntityWrench out -->
+  <exec_depend>std_msgs</exec_depend>               <!-- zigzag_driver: /run_in_progress out -->
   <exec_depend>foxglove_bridge</exec_depend>
   
   <test_depend>ament_lint_auto</test_depend>

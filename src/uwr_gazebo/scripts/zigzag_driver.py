@@ -41,6 +41,10 @@ first leg does not stop to turn onto its heading. In still water a leg covers
 speed * (leg_time - speed / accel) (2.75 m with the sim config, 1.9 m across and
 up the pool), so its 4 legs go ~7.8 m up the pool.
 
+The run is signalled on /run_in_progress (std_msgs/Bool, latched): true when it
+starts, false when it ends (legs done, wall stop or Ctrl+C). analyze-ekf
+evaluates that stretch of the bag.
+
 Water current: the water moves at a velocity in the pool frame, so the drag
 force is drag * (current - robot velocity). The driver controls the robot's
 speed THROUGH THE WATER, like a real robot with no idea of the current, so the
@@ -77,12 +81,15 @@ import random
 import time
 
 import rclpy
+from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.signals import SignalHandlerOptions
 from geometry_msgs.msg import Vector3
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from ros_gz_interfaces.msg import Entity, EntityWrench
+from std_msgs.msg import Bool
 import yaml
 from ament_index_python.packages import get_package_share_directory
 
@@ -162,6 +169,9 @@ class ZigZag(Node):
         # --- ROS interfaces ---
         self.pub = self.create_publisher(EntityWrench, '/world/pool/wrench/persistent', 10)
         self.clear = self.create_publisher(Entity, '/world/pool/wrench/clear', 10)
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.run_pub = self.create_publisher(Bool, '/run_in_progress', latched)
         self.create_subscription(Odometry, '/sim/pose_true', self.on_gt, 10)
         self.create_timer(0.02, self.step)
 
@@ -264,6 +274,7 @@ class ZigZag(Node):
                 self.heading = math.radians(45)
             self.phase = 'leg'
             self.leg_start = now
+            self.run_pub.publish(Bool(data=True))
 
         # safety stop: the only use of the true position
         gap = min(x, self.pool[0] - x, y, self.pool[1] - y)
@@ -326,6 +337,9 @@ def main():
         node.get_logger().info('stopped early')
     finally:
         if rclpy.ok():
+            if node.phase != 'wait':  # a run was started: signal its end
+                node.run_pub.publish(Bool(data=False))
+                node.run_pub.wait_for_all_acked(Duration(seconds=2.0))
             for _ in range(5):       # remove all forces so the robot drifts to a stop
                 node.clear.publish(ENTITY)
             time.sleep(0.2)          # let the clears go out before shutting down
