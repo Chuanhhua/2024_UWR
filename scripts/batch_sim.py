@@ -142,30 +142,35 @@ def one_run(folder, seed, ekf_args, driver_args, env):
     """One sim run into folder; returns (bag path, notes)."""
     os.makedirs(folder)
     logs = {name: os.path.join(folder, name + '.log') for name in ('sim', 'ekf', 'driver')}
-    sim = ekf = None
+    sim_process = ekf_process = None
     try:
-        sim = start(['ros2', 'launch', 'uwr_gazebo', 'sim.launch.py', 'gui:=false',
-                     'publish_gt:=true', f'seed:={seed}'], logs['sim'], env)
-        wait_for_imu(sim, env)
+        # gazebo sim: headless and no ground truth published by default
+        sim_process = start(['ros2', 'launch', 'uwr_gazebo', 'sim.launch.py', 'gui:=false',
+                     'publish_gt:=false', f'seed:={seed}'], logs['sim'], env)
+        wait_for_imu(sim_process, env)
         time.sleep(5)                        # let the spawned robot settle on the water
-        ekf = start(['ros2', 'launch', 'kalman_filter', 'ekf_planar_sim.launch.py',
-                     'ref_publish_gt:=false', f'bag_dir:={folder}', *ekf_args], logs['ekf'], env)
-        wait_for_log(logs['ekf'], 'gyro bias', ekf)     # printed when the still window is over
+        
+        # ekf node: sonar-derived ground truth published by default
+        ekf_process = start(['ros2', 'launch', 'kalman_filter', 'ekf_planar_sim.launch.py',
+                     'ref_publish_gt:=true', f'bag_dir:={folder}', *ekf_args], logs['ekf'], env)
+        wait_for_log(logs['ekf'], 'gyro bias', ekf_process)     # printed when the still window is over
         time.sleep(3)
-        command = ['ros2', 'run', 'uwr_gazebo', 'zigzag_driver', '--ros-args',
+        
+        # driver
+        driver_command = ['ros2', 'run', 'uwr_gazebo', 'zigzag_driver', '--ros-args',
                    '-p', 'use_sim_time:=true', '-p', f'seed:={seed}']
         for arg in driver_args:
-            command += ['-p', arg]
-        driver = start(command, logs['driver'], env)
+            driver_command += ['-p', arg]
+        driver_process = start(driver_command, logs['driver'], env)
         try:
-            if driver.wait(timeout=DRIVER_TIMEOUT) != 0:
+            if driver_process.wait(timeout=DRIVER_TIMEOUT) != 0:
                 raise RuntimeError('the driver failed (see driver.log)')
         finally:
-            stop(driver, 5)
+            stop(driver_process, 5)
         time.sleep(TAIL_WAIT)
     finally:
-        stop(ekf)                            # first, so the bag is closed while the sim still runs
-        stop(sim)
+        stop(ekf_process)                            # first, so the bag is closed while the sim still runs
+        stop(sim_process)
 
     bags = [d for d in os.listdir(folder) if d.startswith('ekf_sim_')
             and os.path.exists(os.path.join(folder, d, 'metadata.yaml'))]
