@@ -6,8 +6,8 @@ noise, start pose, TF) comes from kalman_filter/config/ekf_planar/ekf_real_7sona
 pool_reference also starts: with three extra Ping1Ds published as
 /sonar/sonar_ref_back/range, /sonar/sonar_ref_left/range and (pointing down, for z)
 /sonar/sonar_ref_down/range (sensor_msgs/Range),
-it publishes the measured position on /pose_ref and, as the ground truth the
-analysis reads, on /pose_topic_gt (ref_publish_gt:=false turns that one off).
+it publishes the measured position on /pose_gt_sonar, the sonar ground truth the
+analysis scores against (truth_topic in the EKF yaml).
 
 Start the sonar and IMU drivers separately. The EKF
 publishes /ekf_planar/map_pose (pool frame, "map"), /ekf_planar/odom (the "odom" frame: where
@@ -23,10 +23,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -45,14 +42,13 @@ def generate_launch_description():
         parameters=[params_file, {"use_sim_time": False}],
     )
 
-    # position from the three extra Ping1Ds; takes init_psi and the pool size and depth from the same file
+    # the sonar ground truth (/pose_gt_sonar) from the three extra Ping1Ds; takes init_psi and the
+    # pool size and depth from the same file
     reference = Node(
         package="kalman_filter",
         executable="pool_reference",
         output="screen",
-        parameters=[params_file, {
-            "use_sim_time": False,
-            "publish_gt": ParameterValue(LaunchConfiguration("ref_publish_gt"), value_type=bool)}],
+        parameters=[params_file, {"use_sim_time": False}],
     )
 
     recorder = Node(
@@ -66,8 +62,7 @@ def generate_launch_description():
                 "topics": [
                     "/ekf_planar/map_pose",
                     "/ekf_planar/odom",
-                    "/pose_ref",
-                    "/pose_topic_gt",
+                    "/pose_gt_sonar",
                     "/ekf_planar/sonar_diagnostics",
                     "/ekf_planar/depth_diagnostics",
                     "/imu/data",
@@ -80,7 +75,4 @@ def generate_launch_description():
         ],
     )
 
-    argument = DeclareLaunchArgument(
-        "ref_publish_gt", default_value="true",
-        description="true: publish the sonar reference on /pose_topic_gt as ground truth")
-    return LaunchDescription([argument, ekf_planar_node, reference, recorder])
+    return LaunchDescription([ekf_planar_node, reference, recorder])

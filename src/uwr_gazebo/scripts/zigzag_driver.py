@@ -3,7 +3,7 @@
 
 Pushes the robot with real forces (ApplyLinkWrench, bridged by the bridge list
 in uwr_gazebo config/gazebo_7sonar.yaml), so the simulated IMU sees the true accelerations. It
-follows the sim's true pose (/sim/pose_true), so it tests the EKF, not a
+follows the sim's true pose (/pose_gt_sim), so it tests the EKF, not a
 controller.
 
 Pool frame: x across the pool from the left wall, y along it from the bottom
@@ -172,7 +172,7 @@ class ZigZag(Node):
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.run_pub = self.create_publisher(Bool, '/run_in_progress', latched)
-        self.create_subscription(Odometry, '/sim/pose_true', self.on_gt, 10)
+        self.create_subscription(Odometry, '/pose_gt_sim', self.on_gt, 10)
         self.create_timer(0.02, self.step)
 
     def on_gt(self, m):

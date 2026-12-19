@@ -11,10 +11,10 @@ independent of it.
   in:  ref_range_topics (sensor_msgs/Range)  back sonar, left sonar
        ref_down_topic   (sensor_msgs/Range)  down sonar
        imu_topic        (sensor_msgs/Imu)    orientation: heading, and tilt for z
-  out: /pose_ref        (nav_msgs/Odometry)  x, y, heading in the pool frame, and z
-                                             (up, 0 at the water surface)
-       /pose_topic_gt   the same message, only with publish_gt:=true: use the
-                        reference as ground truth for the analysis
+  out: /pose_gt_sonar  (nav_msgs/Odometry)  x, y, heading in the pool frame, and z
+                                             (up, 0 at the water surface): the sonar
+                                             ground truth, in the sim and the real pool
+                                             (Gazebo's own is /pose_gt_sim, sim only)
 
 Heading: init_psi plus how far the IMU's yaw has turned since the first sample,
 so start this node with the robot placed at init_psi.
@@ -136,22 +136,13 @@ class PoolReference(Node):
         self.recent = [deque(maxlen=OUTLIER_WINDOW) for _ in range(sonars)]
         self.latest = [(None, -math.inf)] * sonars        # accepted range, time
 
-        self.pubs = [self.create_publisher(Odometry, '/pose_ref', 10)]
-        if self.declare_parameter('publish_gt', False).value:
-            self.pubs.append(self.create_publisher(Odometry, '/pose_topic_gt', 10))
-            self.create_timer(5.0, self.check_gt_publishers)
+        self.pub = self.create_publisher(Odometry, '/pose_gt_sonar', 10)
         self.create_subscription(Imu, self.declare_parameter('imu_topic', '/imu/data').value,
                                  self.on_imu, qos_profile_sensor_data)
         for i, topic in enumerate(topics):
             self.create_subscription(Range, topic, lambda msg, i=i: self.on_range(i, msg),
                                      qos_profile_sensor_data)
         self.create_subscription(Range, down_topic, self.on_down, qos_profile_sensor_data)
-
-    def check_gt_publishers(self):
-        """Complain if something else (the Gazebo bridge) is publishing ground truth too."""
-        if self.count_publishers('/pose_topic_gt') > 1:
-            self.get_logger().error('/pose_topic_gt has another publisher, so the two are mixed; '
-                                    'start the sim with publish_gt:=false')
 
     def on_imu(self, msg):
         """Turn the IMU orientation into a pool heading, and keep roll and pitch."""
@@ -200,8 +191,7 @@ class PoolReference(Node):
                                           min(x, self.pool[0] - x, y, self.pool[1] - y), self.half_angle)
         out.pose.pose.orientation.z = math.sin(self.psi / 2)
         out.pose.pose.orientation.w = math.cos(self.psi / 2)
-        for pub in self.pubs:
-            pub.publish(out)
+        self.pub.publish(out)
 
 
 def main():

@@ -6,16 +6,16 @@
 use_no_sideslip (default false): assume the robot does not move sideways.
 gate_reset_count (default: the EKF yaml's): rejections in a row before recovery; 0 turns recovery off.
 bag_dir (default kf_runs): folder the bag is recorded into.
-ref_publish_gt (default true): publish the sonar reference on /pose_topic_gt, the
-ground truth the analysis reads. For Gazebo's truth there instead, switch both:
-  ros2 launch uwr_gazebo sim.launch.py publish_gt:=true
-  ros2 launch kalman_filter ekf_planar_sim.launch.py ref_publish_gt:=false
-The reference needs the heading within 15 deg of 0 / 90 / 180 / 270, so use Gazebo's
-truth for zigzag_driver yaw:=true (45 / 135 deg legs).
+Ground truth: both are recorded, and the analysis scores against the one named by
+truth_topic in the EKF yaml (default /pose_gt_sonar, as in the real pool):
+  /pose_gt_sonar  the sonar ground truth: pool_reference, from the three extra Ping1Ds,
+                  independent of the EKF. It needs the heading within 15 deg of
+                  0 / 90 / 180 / 270, so use /pose_gt_sim for zigzag_driver yaw:=true.
+  /pose_gt_sim    Gazebo's true pose (from uwr_gazebo sim.launch.py)
 
 Every launch is recorded: bag_recorder records the EKF output
-(pose in the map and odom frames), ground truth,
-IMU, sonars, the reference position (/pose_ref), TF, clock and /run_in_progress from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
+(pose in the map and odom frames), both ground truths,
+IMU, sonars, TF, clock and /run_in_progress from launch into kf_runs/ekf_sim_<date>/. Ctrl+C
 closes the bag, so each launch is one bag (runs restarted with reset-run share it).
 
 Settings come from two files:
@@ -70,13 +70,12 @@ def generate_launch_description():
             "use_no_sideslip": use_no_sideslip,
             "gate_reset_count": ParameterValue(LaunchConfiguration("gate_reset_count"), value_type=int)}],
     )
-    # position from the three extra Ping1Ds, independent of the EKF
+    # the sonar ground truth (/pose_gt_sonar), from the three extra Ping1Ds, independent of the EKF
     reference = Node(
         package="kalman_filter",
         executable="pool_reference",
         output="screen",
         parameters=[{"init_psi": from_sim["init_psi"], "use_sim_time": True,
-                     "publish_gt": ParameterValue(LaunchConfiguration("ref_publish_gt"), value_type=bool),
                      "ref_beam_half_angle": float(sim["ref_sonar_half_angle"])}],
     )
     recorder = Node(
@@ -93,8 +92,8 @@ def generate_launch_description():
                     "/ekf_planar/odom",
                     "/ekf_planar/sonar_diagnostics",
                     "/ekf_planar/depth_diagnostics",
-                    "/pose_topic_gt",
-                    "/pose_ref",
+                    "/pose_gt_sonar",
+                    "/pose_gt_sim",
                     "/imu/data",
                     "/tf",
                     "/tf_static",
@@ -109,14 +108,11 @@ def generate_launch_description():
     argument = DeclareLaunchArgument(
         "use_no_sideslip", default_value="false",
         description="true: apply the no-sideslip update; false: skip it, for a robot that strafes")
-    gt_argument = DeclareLaunchArgument(
-        "ref_publish_gt", default_value="true",
-        description="true: publish the sonar reference on /pose_topic_gt; false needs sim publish_gt:=true")
     reset_argument = DeclareLaunchArgument(
         "gate_reset_count", default_value=str(reset_count),
         description="rejected sonar readings in a row before the EKF recovers; 0: never")
     bag_argument = DeclareLaunchArgument(
         "bag_dir", default_value=os.path.join(os.environ.get("PIXI_PROJECT_ROOT", os.getcwd()), "kf_runs"),
         description="folder the bag is recorded into")
-    return LaunchDescription([argument, gt_argument, reset_argument, bag_argument,
+    return LaunchDescription([argument, reset_argument, bag_argument,
                               ekf_planar_node, reference, recorder])

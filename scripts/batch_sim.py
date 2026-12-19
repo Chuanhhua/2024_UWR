@@ -2,18 +2,22 @@
 """Run the zig-zag sim many times, each with its own random seed, and analyse the runs.
 
   pixi run batch-sim --name baseline -n 30 --jobs 2
-  pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true
+  pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true --truth-topic /pose_gt_sim
   pixi run batch-sim --name no_recovery -n 30 --ekf gate_reset_count:=0
 
 Every run is a fresh launch: headless Gazebo, the EKF, then the zig-zag driver,
-recorded into its own bag with Gazebo's true pose as ground truth (so one bag is
-exactly one run). Run k gets seed --first-seed + 10 k, for the sonar dropouts and
+recorded into its own bag with both ground truths, /pose_gt_sonar (the reference
+sonars) and /pose_gt_sim (Gazebo), so one bag is exactly one run. Run k gets seed --first-seed + 10 k, for the sonar dropouts and
 outliers, the water disturbances and Gazebo's sensor noise. The same seed in two
 conditions gives both the same disturbances, so they can be compared run by run
 (the timing, and so the exact readings, still differ a little).
 
   --ekf ARG      launch argument for ekf_planar_sim.launch.py, e.g. use_no_sideslip:=true; repeatable
   --driver ARG   parameter for zigzag_driver, e.g. yaw:=true; repeatable
+  --truth-topic  ground truth the analysis scores against: /pose_gt_sonar or /pose_gt_sim
+                 (default: truth_topic in the EKF yaml, /pose_gt_sonar). The analysis also
+                 checks the sonar ground truth against Gazebo's in every run. With
+                 --driver yaw:=true use /pose_gt_sim: the sonar one has gaps on the 45 deg legs
 
 The other settings come from uwr_gazebo config/gazebo_7sonar.yaml and the EKF's
 yaml. Do not change them (or the code) while a batch, or a set of conditions to
@@ -144,15 +148,15 @@ def one_run(folder, seed, ekf_args, driver_args, env):
     logs = {name: os.path.join(folder, name + '.log') for name in ('sim', 'ekf', 'driver')}
     sim_process = ekf_process = None
     try:
-        # gazebo sim: headless and no ground truth published by default
+        # gazebo sim, headless; it publishes Gazebo's true pose on /pose_gt_sim
         sim_process = start(['ros2', 'launch', 'uwr_gazebo', 'sim.launch.py', 'gui:=false',
-                     'publish_gt:=false', f'seed:={seed}'], logs['sim'], env)
+                             f'seed:={seed}'], logs['sim'], env)
         wait_for_imu(sim_process, env)
         time.sleep(5)                        # let the spawned robot settle on the water
         
-        # ekf node: sonar-derived ground truth published by default
+        # the EKF, the sonar ground truth (/pose_gt_sonar) and the bag recorder
         ekf_process = start(['ros2', 'launch', 'kalman_filter', 'ekf_planar_sim.launch.py',
-                     'ref_publish_gt:=true', f'bag_dir:={folder}', *ekf_args], logs['ekf'], env)
+                             f'bag_dir:={folder}', *ekf_args], logs['ekf'], env)
         wait_for_log(logs['ekf'], 'gyro bias', ekf_process)     # printed when the still window is over
         time.sleep(3)
         
@@ -203,6 +207,8 @@ def main():
     parser.add_argument('--ekf', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('--driver', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('-j', '--jobs', type=int, default=1, help='sims run at the same time (default 1)')
+    parser.add_argument('--truth-topic', choices=['/pose_gt_sonar', '/pose_gt_sim'],
+                        help="ground truth for the analysis (default: the EKF yaml's truth_topic)")
     args = parser.parse_args()
     if not 1 <= args.jobs <= 20:
         parser.error('--jobs must be 1 to 20')
@@ -261,9 +267,10 @@ def main():
     if not good:
         sys.exit(f'every run failed; see the logs in {batch}')
     print(f'\n{len(good)} of {args.runs} runs recorded; analysing\n', flush=True)
+    truth = ['--truth-topic', args.truth_topic] if args.truth_topic else []
     code = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'analyze_ekf.py'),
-                           '--one-run-per-bag', '-g', args.name, *good]).returncode
-    print(f'\nTo compare conditions in one report:\n  pixi run analyze-ekf --one-run-per-bag '
+                           '--one-run-per-bag', *truth, '-g', args.name, *good]).returncode
+    print(f'\nTo compare conditions in one report:\n  pixi run analyze-ekf {" ".join(['--one-run-per-bag', *truth])} '
           f'-g {args.name} {os.path.relpath(batch, ROOT)}/*/ekf_sim_* -g OTHER kf_runs/batch/OTHER_*/*/ekf_sim_*')
     sys.exit(code)
 

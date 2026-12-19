@@ -7,7 +7,7 @@
 
 robot: uwr_7sonar.urdf.xacro       # robot model, in uwr_description/urdf
 sonar_max_range: 6.0               # farthest echo every sonar reports [m] (the real robot has no long-range Ping1D); also the EKF's max_range
-ref_sonar_max_range: 30.0          # the three extra Ping1Ds (back, left, down) that measure a reference position (/pose_ref); the EKF does not use them
+ref_sonar_max_range: 30.0          # the three extra Ping1Ds (back, left, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them
 ref_sonar_half_angle: 0.349066     # half their beam width [rad] (0.349066 = 20 deg, a Ping1D's 40 deg beam)
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 
@@ -143,13 +143,7 @@ bridge:                            # ROS-Gazebo bridge (parameter_bridge format;
     gz_type_name: gz.msgs.Pose_V
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /sim/pose_true   # the true pose for zigzag_driver to steer by, whatever publishes /pose_topic_gt
-    gz_topic_name: /model/uwr/odometry
-    ros_type_name: nav_msgs/msg/Odometry
-    gz_type_name: gz.msgs.Odometry
-    direction: GZ_TO_ROS
-
-  - ros_topic_name: /pose_topic_gt   # ground truth for the analysis; left out with publish_gt:=false
+  - ros_topic_name: /pose_gt_sim     # Gazebo's true pose: zigzag_driver steers by it, the analysis can score against it
     gz_topic_name: /model/uwr/odometry
     ros_type_name: nav_msgs/msg/Odometry
     gz_type_name: gz.msgs.Odometry

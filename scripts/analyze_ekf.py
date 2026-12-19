@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""Paper-style error metrics for planar EKF sim runs, against the ground truth on /pose_topic_gt
-(from Gazebo, or from the reference sonars: pool_reference publish_gt).
+"""Paper-style error metrics for planar EKF sim runs, against a ground truth recorded in the bag:
+  /pose_gt_sonar  the sonar ground truth: pool_reference, from three extra sonars the EKF does
+                  not use; the one the real pool has (default)
+  /pose_gt_sim    Gazebo's true pose (sim only)
+Which one: truth_topic in the EKF yaml (--params, default ekf_sim_7sonar.yaml), or --truth-topic.
+Bags with both also get a reference check: the sonar ground truth scored against Gazebo's, to
+show how far it can be trusted where Gazebo's is not there (the real pool).
+Older bags: /pose_ref is read as /pose_gt_sonar, and /pose_topic_gt as whichever it held.
 
 The EKF's pose is scored in both frames it is published in:
   map    /ekf_planar/map_pose  the pool frame
@@ -37,7 +43,7 @@ Per run (position metrics once per frame; odom ones are named odom_* in the CSVs
   RMSE xy         Euclidean position RMSE
   RMSE z, max z   height RMSE and largest absolute height error
   truth %         share of the EKF samples with ground truth within TRUTH_GAP; only
-                  those are scored (below 100 with the sonar reference, which has gaps)
+                  those are scored (below 100 with the sonar ground truth, which has gaps)
   final           Euclidean error at the end of the window
   hdg RMSE        heading RMSE [deg]
   N sonar         sonar updates the EKF used (/ekf_planar/sonar_diagnostics, used = 1)
@@ -45,6 +51,11 @@ Per run (position metrics once per frame; odom ones are named odom_* in the CSVs
   sonar %         N sonar / (N sonar + N imu)
   CE              correction efficiency: mean(RMSE x, RMSE y) / N sonar [m per update], Eq. 9
   bias ax / ay    mean levelled accel x / y over the still start [m/s^2] (the sim's IMU bias)
+Reference check, per run with both ground truths (the sonar one scored against Gazebo's,
+over the same window; the names start with ref_ in the CSVs)
+  ref RMSE x / y / xy, ref hdg RMSE, ref RMSE z   as above
+  ref cover %     share of Gazebo's samples with a sonar ground-truth sample within TRUTH_GAP:
+                  how much of the run the sonar ground truth covers
 Per group (the runs given after one -g, or all bags without -g)
   mean across runs and its 95 % confidence interval, Student's t with M - 1
   degrees of freedom (Eq. 8); needs at least 2 runs.
@@ -62,7 +73,7 @@ analysis, with one folder per group (named by its -g label; "runs" without -g):
                                          the EKF's own +-2 sigma (from the odom covariance)
     errors_odom.png, and _trajectory_odom.png / _axes_odom.png per run: the same in the odom frame
 
-Bags without /pose_topic_gt (real-robot bags) have no ground truth and are skipped.
+Bags without the chosen ground truth are skipped.
 """
 import argparse
 import contextlib
@@ -77,11 +88,17 @@ import sys
 
 import numpy as np
 import rosbag2_py
+import yaml
 from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy import stats
 
-MAP, ODOM, GT, IMU = '/ekf_planar/map_pose', '/ekf_planar/odom', '/pose_topic_gt', '/imu/data'
+MAP, ODOM, IMU = '/ekf_planar/map_pose', '/ekf_planar/odom', '/imu/data'
+SONAR_GT, SIM_GT = '/pose_gt_sonar', '/pose_gt_sim'
+OLD_GT, OLD_REF = '/pose_topic_gt', '/pose_ref'  # older bags: either truth, and the sonar one
+GT = SONAR_GT  # the ground truth scored against; set from --params / --truth-topic in main()
+ROOT = os.environ.get('PIXI_PROJECT_ROOT', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PARAMS = os.path.join(ROOT, 'src', 'kalman_filter', 'config', 'ekf_planar', 'ekf_sim_7sonar.yaml')
 TF_STATIC = '/tf_static'
 RUN = '/run_in_progress'
 DIAG = ('/ekf_planar/sonar_diagnostics', '/ekf_planar/sonar_diag')  # current name, and the name in older bags
@@ -108,6 +125,10 @@ METRICS = [
 # the position metrics, repeated for the odom frame (keys odom_*)
 POSE_KEYS = ('rmse_x', 'rmse_y', 'rmse_xy', 'var_x', 'var_y', 'max_x', 'max_y', 'final', 'rmse_z', 'max_z')
 ODOM_METRICS = [('odom_' + k, t, f) for k, t, f in METRICS if k in POSE_KEYS]
+# the reference check: the sonar ground truth against Gazebo's
+REF_METRICS = [('ref_rmse_x', 'ref RMSE x', '.3f'), ('ref_rmse_y', 'ref RMSE y', '.3f'),
+               ('ref_rmse_xy', 'ref RMSE xy', '.3f'), ('ref_hdg_rmse', 'ref hdg', '.2f'),
+               ('ref_rmse_z', 'ref RMSE z', '.3f'), ('ref_cover_pct', 'ref cover %', '.0f')]
 AXES = {'map': ('x, across [m]', 'y, along [m]'), 'odom': ('x, ahead of start [m]', 'y, left of start [m]')}
 
 
@@ -141,16 +162,18 @@ def pose_row(m):
 
 
 def read(path):
-    """One bag: EKF pose in map and in odom, ground truth, IMU (header time), sonar diagnostics
-    (receive time) and map -> odom as (x, y, yaw, z); odom is empty and map -> odom None without them.
-    Then the run signal as (receive time, true / false), and the EKF's (receive time, header time)
-    pairs to convert one time into the other."""
+    """One bag: EKF pose in map and in odom, the ground truths ({topic: rows}), IMU (header time),
+    sonar diagnostics (receive time) and map -> odom as (x, y, yaw, z); odom is empty and
+    map -> odom None without them. Then the run signal as (receive time, true / false), and the
+    EKF's (receive time, header time) pairs to convert one time into the other."""
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=path, storage_id='mcap'), rosbag2_py.ConverterOptions('cdr', 'cdr'))
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    wanted = [t for t in (MAP, ODOM, GT, IMU, TF_STATIC, RUN, *DIAG) if t in types]
+    truth_topics = (SONAR_GT, SIM_GT, OLD_GT, OLD_REF)
+    wanted = [t for t in (MAP, ODOM, *truth_topics, IMU, TF_STATIC, RUN, *DIAG) if t in types]
     reader.set_filter(rosbag2_py.StorageFilter(topics=wanted))
-    ekf, odom, gt, imu, diag = [], [], [], [], []
+    ekf, odom, imu, diag = [], [], [], []
+    truths = {t: [] for t in truth_topics}
     static = {}
     signals, clock = [], []
     while reader.has_next():
@@ -166,11 +189,15 @@ def read(path):
         elif topic == ODOM:
             odom.append(pose_row(m))
             odom_frame = m.header.frame_id
-        elif topic == GT:
+        elif topic in truths:
             p = m.pose.pose
+            from_sonars = m.child_frame_id == 'base_link_ref'
             # older bags' sonar reference had no down sonar and published z = 0 exactly
-            z = float('nan') if m.child_frame_id == 'base_link_ref' and p.position.z == 0.0 else p.position.z
-            gt.append((stamp(m.header), p.position.x, p.position.y, yaw(p.orientation), recv * 1e-9, z))
+            z = float('nan') if from_sonars and p.position.z == 0.0 else p.position.z
+            if topic == OLD_GT:  # older bags: the sonar reference or Gazebo's, told apart by the frame
+                topic = SONAR_GT + '_old' if from_sonars else SIM_GT + '_old'
+                truths.setdefault(topic, [])
+            truths[topic].append((stamp(m.header), p.position.x, p.position.y, yaw(p.orientation), recv * 1e-9, z))
         elif topic == IMU:
             imu.append((stamp(m.header), *level(m)))
         elif topic == TF_STATIC:
@@ -189,7 +216,13 @@ def read(path):
             print(f'{path}: no static TF {map_frame} -> {odom_frame}, odom frame not scored', file=sys.stderr)
             odom = []
     as_array = lambda rows, cols: np.array(sorted(rows)) if rows else np.empty((0, cols))
-    return (as_array(ekf, 9), as_array(odom, 9), as_array(gt, 6), as_array(imu, 3), as_array(diag, 3), map_to_odom,
+    # older names, used only where the bag lacks the current one
+    for current in (SONAR_GT, SIM_GT):
+        for old in (current + '_old', OLD_REF if current == SONAR_GT else None):
+            if not truths[current] and truths.get(old):
+                truths[current] = truths[old]
+    truths = {t: as_array(truths[t], 6) for t in (SONAR_GT, SIM_GT)}
+    return (as_array(ekf, 9), as_array(odom, 9), truths, as_array(imu, 3), as_array(diag, 3), map_to_odom,
             sorted(signals), as_array(clock, 2))
 
 
@@ -295,10 +328,11 @@ def score(est, truth, tm, tend, used_t):
 
 def analyse_bag(path, min_moving, split=True):
     """Metrics for every run in one bag that is at least min_moving s long (a list of dicts)."""
-    ekf, odom, gt, imu, diag, map_to_odom, signals, clock = read(path)
+    ekf, odom, truths, imu, diag, map_to_odom, signals, clock = read(path)
     name = os.path.basename(os.path.normpath(path))
+    gt = truths[GT]
     if len(gt) == 0:
-        print(f'{name}: no {GT} (real-robot bag?), skipped', file=sys.stderr)
+        print(f'{name}: no {GT}, skipped', file=sys.stderr)
         return []
     if map_to_odom is not None:  # the ground truth in the odom frame
         gt_odom = gt.copy()
@@ -367,6 +401,8 @@ def analyse_bag(path, min_moving, split=True):
                  bias_ay=still[:, 2].mean() if len(still) > 20 else float('nan'),
                  ce=0.5 * (r['rmse_x'] + r['rmse_y']) / n_sonar if n_sonar else float('nan'))
 
+        r.update(reference_check(truths[SONAR_GT], truths[SIM_GT], tm, tend))
+
         r['odom'] = None
         if map_to_odom is not None:
             o = odom[(odom[:, 0] >= t0) & (odom[:, 0] < t1)]
@@ -375,6 +411,39 @@ def analyse_bag(path, min_moving, split=True):
         r['map_to_odom'] = map_to_odom
         runs.append(r)
     return runs
+
+
+def reference_check(sonar, sim, tm, tend):
+    """The sonar ground truth scored against Gazebo's over tm .. tend (the REF_METRICS, nan
+    without both), and how much of the window it covers."""
+    nan = {key: float('nan') for key, _, _ in REF_METRICS}
+    if len(sonar) == 0 or len(sim) == 0:
+        return nan
+    # the sonar ground truth as an estimate: (t, x, y, heading, no stds, z, no std)
+    as_estimate = np.column_stack([sonar[:, 0:4], np.zeros((len(sonar), 3)), sonar[:, 5], np.zeros(len(sonar))])
+    r = score(as_estimate, sim, tm, tend, np.empty(0))
+    if r is None:
+        return nan
+    in_window = sim[(sim[:, 0] >= tm) & (sim[:, 0] <= tend), 0]
+    cover = 100.0 * near_truth(in_window, sonar[:, 0]).mean() if len(in_window) else float('nan')
+    return dict(ref_rmse_x=r['rmse_x'], ref_rmse_y=r['rmse_y'], ref_rmse_xy=r['rmse_xy'],
+                ref_hdg_rmse=r['hdg_rmse'], ref_rmse_z=r['rmse_z'], ref_cover_pct=cover)
+
+
+def default_truth(params):
+    """truth_topic from an EKF parameters yaml (any node's ros__parameters); SONAR_GT without one."""
+    def find(node):
+        if isinstance(node, dict):
+            if isinstance(node.get('ros__parameters'), dict) and 'truth_topic' in node['ros__parameters']:
+                return node['ros__parameters']['truth_topic']
+            return next((t for t in map(find, node.values()) if t), None)
+        return None
+    try:
+        with open(params) as f:
+            return find(yaml.safe_load(f)) or SONAR_GT
+    except OSError:
+        print(f'{params}: not found, scoring against {SONAR_GT}', file=sys.stderr)
+        return SONAR_GT
 
 
 def mean_ci(values):
@@ -502,7 +571,16 @@ def main():
                         help='also save IEEE column-width PDF figures in paper/')
     parser.add_argument('--one-run-per-bag', action='store_true',
                         help=f'bags without {RUN} only: do not split them into runs')
+    parser.add_argument('--params', default=PARAMS, metavar='YAML',
+                        help='EKF parameters yaml whose truth_topic picks the ground truth '
+                             '(default: ekf_sim_7sonar.yaml)')
+    parser.add_argument('--truth-topic', metavar='TOPIC',
+                        help=f'ground truth to score against, instead of the yaml\'s: {SONAR_GT} or {SIM_GT}')
     args = parser.parse_args()
+    global GT
+    GT = args.truth_topic or default_truth(args.params)
+    if GT not in (SONAR_GT, SIM_GT):
+        parser.error(f'the ground truth must be {SONAR_GT} or {SIM_GT}, not {GT}')
 
     printed = io.StringIO()  # everything shown in the terminal, saved next to the graphs
     with contextlib.redirect_stdout(Tee(sys.stdout, printed)), contextlib.redirect_stderr(Tee(sys.stderr, printed)):
@@ -526,8 +604,11 @@ def analyse(args, parser):
     if not results:
         sys.exit('no runs with ground truth found')
 
+    print(f'ground truth: {GT}\n')
     has_odom = any(r['odom'] for _, r in results)
-    tables = [('map frame', METRICS)] + ([('odom frame', ODOM_METRICS)] if has_odom else [])
+    has_ref = any(not math.isnan(r['ref_rmse_xy']) for _, r in results)
+    tables = ([('map frame', METRICS)] + ([('odom frame', ODOM_METRICS)] if has_odom else [])
+              + ([(f'reference check ({SONAR_GT} vs {SIM_GT})', REF_METRICS)] if has_ref else []))
 
     # ---- per group: mean ± 95 % CI (also for the summary CSV) ----
     labels = [label for label, _ in groups if any(l == label for l, _ in results)]
@@ -558,15 +639,19 @@ def analyse(args, parser):
                 odom = f"{r['odom_' + key]:>12{fmt}}" if key in POSE_KEYS else ' ' * 12
             print(f'  {title:<10}{r[key]:>12{fmt}}{odom}  {units.get(key, "")}')
         print(f"  {'IMU bias':<10}  ax {r['bias_ax']:+.4f}  ay {r['bias_ay']:+.4f}  m/s^2 (mean over the still start)")
+        if has_ref:
+            print(f'  reference check ({SONAR_GT} vs {SIM_GT}):')
+            for key, title, fmt in REF_METRICS:
+                print(f"  {title:<12}{r[key]:>10{fmt}}  {'% of the run' if key == 'ref_cover_pct' else 'deg' if 'hdg' in key else 'm'}")
     else:
         # ---- per run ----
         gw = max(8, max(len(l) for l, _ in results) + 2)  # group column fits the longest label
         for name, metrics in tables:
             print(f'{name}:')
-            print(f"{'group':<{gw}}{'bag':<36}{'run':>4}{'run s':>9}" + ''.join(f'{t:>10}' for _, t, _ in metrics))
+            print(f"{'group':<{gw}}{'bag':<36}{'run':>4}{'run s':>9}" + ''.join(f'{t:>12}' for _, t, _ in metrics))
             for label, r in results:
                 print(f"{label:<{gw}}{r['bag']:<36}{r['run']:>4}{r['run_s']:>9.1f}"
-                      + ''.join(f'{r[k]:>10{f}}' for k, _, f in metrics))
+                      + ''.join(f'{r[k]:>12{f}}' for k, _, f in metrics))
             print()
         print('(m, deg; CE in m per sonar update; still-start accel bias per run is in the runs CSV)')
 
@@ -575,10 +660,10 @@ def analyse(args, parser):
         cw = 2 + max(len(c) for c in titles + [c for _, cells in rows.values() for c in cells])  # column fits the widest cell
         for name, metrics in tables:
             print()
-            print(f'{name:<10}' + ''.join(f'{t:>{cw}}' for t in titles))
+            print(f'{name:<12}' + ''.join(f'{t:>{cw}}' for t in titles))
             for key, _, _ in metrics:
                 title, cells = rows[key]
-                print(f'{title:<10}' + ''.join(f'{c:>{cw}}' for c in cells))
+                print(f'{title:<12}' + ''.join(f'{c:>{cw}}' for c in cells))
         if any(sum(l == lbl for l, _ in results) < 2 for lbl in labels):
             print('(no CI for a group with fewer than 2 runs)')
 

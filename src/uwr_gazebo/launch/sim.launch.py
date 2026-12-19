@@ -7,10 +7,6 @@ from a config in uwr_gazebo/config/, picked by name (without .yaml):
 
   gui:=false   run Gazebo without its window (the sonars still work), for
                batch runs or a slow machine; Foxglove still shows everything
-  publish_gt:=true    publish Gazebo's true pose on /pose_topic_gt. Off by default
-               for a robot with reference sonars (gazebo_7sonar), whose
-               reference publishes there (ekf_planar_sim.launch.py); on for the
-               others. With true, also give that launch ref_publish_gt:=false
   seed:=N      one seed for this launch's randomness: the sonar dropouts and outliers
                (instead of the config's sonar_seed) and Gazebo's sensor noise (otherwise
                different every launch). The water disturbances are zigzag_driver's own seed
@@ -81,12 +77,7 @@ def make_sim(context):
     # the bridge between ROS 2 and Gazebo; parameter_bridge only takes a file,
     # so the config's bridge list is written to a temporary one
     # (one fixed file per config, overwritten each launch, so they don't pile up)
-    topics = cfg['bridge']
-    publish_gt = LaunchConfiguration('publish_gt').perform(context).lower()
-    if not publish_gt:                    # not given: Gazebo's truth only without reference sonars
-        publish_gt = 'false' if 'ref_sonar_max_range' in cfg else 'true'
-    if publish_gt not in ('true', '1'):
-        topics = [t for t in topics if t['ros_topic_name'] != '/pose_topic_gt']
+    topics = cfg['bridge']                # includes Gazebo's true pose, /pose_gt_sim
     bridge_file = os.path.join(tempfile.gettempdir(), f'uwr_bridge_{name}.yaml')
     with open(bridge_file, 'w') as f:
         yaml.safe_dump(topics, f, sort_keys=False)
@@ -117,9 +108,6 @@ def generate_launch_description():
         DeclareLaunchArgument('config', default_value='gazebo_7sonar',
                               description='sim config name in uwr_gazebo/config/ '
                                           '(without .yaml), e.g. gazebo_7sonar or gazebo_3sonar'),
-        DeclareLaunchArgument('publish_gt', default_value='',
-                              description="true: publish Gazebo's true pose on /pose_topic_gt; default: "
-                                          'false with reference sonars (gazebo_7sonar), else true'),
         DeclareLaunchArgument('seed', default_value='',
                               description="seed for the sonar faults and Gazebo's sensor noise; default: "
                                           "the config's sonar_seed, and Gazebo unseeded"),

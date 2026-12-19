@@ -9,6 +9,12 @@
 #   front, back, front_left, front_right, back_left, back_right
 /**:
   ros__parameters:
+    # ---- ground truth the analysis (analyze_ekf.py) scores the EKF against ----
+    # /pose_gt_sonar: the three reference sonars (pool_reference), as in the real pool; needs the
+    #                 heading within 15 deg of 0 / 90 / 180 / 270, so use /pose_gt_sim with yaw:=true
+    # /pose_gt_sim:   Gazebo's true pose (sim only). Both are recorded; analyze-ekf --truth-topic overrides this
+    truth_topic: /pose_gt_sonar
+
     imu_topic: /imu/data             # IMU input (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity
 
     range_topics: [/sonar/sonar_front/range, /sonar/sonar_back/range,      # one sensor_msgs/Range topic per sonar (from scan_to_range)

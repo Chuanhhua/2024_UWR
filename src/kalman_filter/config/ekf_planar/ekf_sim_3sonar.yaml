@@ -7,6 +7,10 @@
 # points down and is not planar. Lists are in EKF sonar order: surge, sway.
 /**:
   ros__parameters:
+    # ---- ground truth the analysis (analyze_ekf.py) scores the EKF against ----
+    # /pose_gt_sim: Gazebo's true pose (this robot has no reference sonars, so no /pose_gt_sonar)
+    truth_topic: /pose_gt_sim
+
     imu_topic: /imu/data             # IMU input (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity
 
     sonar_topic: /sbs                # sonar input: one ThreeSonarDepth with all three sonars (from scan_to_three_sonar)

@@ -146,6 +146,9 @@ public:
     max_imu_gap_ = declare_parameter("max_imu_gap", 0.5);
     // false: skip the no-sideslip update, for a robot that moves sideways (strafes)
     use_no_sideslip_ = declare_parameter("use_no_sideslip", true);
+    // ground truth the offline analysis (analyze_ekf.py) scores this EKF against; not used by
+    // the filter, only declared and logged so each run records which one it was set up for
+    const std::string truth_topic = declare_parameter("truth_topic", std::string("/pose_gt_sonar"));
 
     map_pose_pub_ = create_publisher<nav_msgs::msg::Odometry>("~/map_pose", 10);
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("~/odom", 10);
@@ -227,9 +230,10 @@ public:
     stats_timer_ = create_wall_timer(std::chrono::seconds(5), [this]
                                      { log_stats(); });
 
-    RCLCPP_INFO(get_logger(), "EKF started at pool (%.2f, %.2f), heading %.1f deg, %zu sonars, no-sideslip update %s",
+    RCLCPP_INFO(get_logger(), "EKF started at pool (%.2f, %.2f), heading %.1f deg, %zu sonars, no-sideslip update %s, "
+                "ground truth %s",
                 x0(EkfPlanar::PX), x0(EkfPlanar::PY), x0(EkfPlanar::PSI) * 180 / M_PI,
-                ekf_.params().sonars.size(), use_no_sideslip_ ? "on" : "off");
+                ekf_.params().sonars.size(), use_no_sideslip_ ? "on" : "off", truth_topic.c_str());
   }
 
 private:

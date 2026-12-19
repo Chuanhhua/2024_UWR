@@ -5,6 +5,10 @@
 # Lists are in EKF sonar order: front, back, front_left, front_right, back_left, back_right
 /**:
   ros__parameters:
+    # ---- ground truth the analysis (analyze_ekf.py) scores the EKF against ----
+    # /pose_gt_sonar: the three reference sonars (pool_reference); the only one in the real pool
+    truth_topic: /pose_gt_sonar
+
     # ---- inputs ----
     imu_topic: /imu/data  # IMU (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity. TODO: the Xsens driver's topic
     # one sensor_msgs/Range topic per sonar, in EKF order. TODO: the real sonar driver's topics
