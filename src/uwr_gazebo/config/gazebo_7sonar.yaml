@@ -14,7 +14,7 @@ ref_sonar_half_angle: 0.218166     # half the reference sonars' beam width [rad]
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 
 spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose
-  x: 0.5                           # across the pool, from the left wall [m] (the zig-zag start)
+  x: 1.0                           # across the pool, from the left wall [m] (the zig-zag start; at 0.5 the current and sway pushed the robot to 0.15 m from the wall, where the side sonars fail)
   y: 0.5                           # along the pool, from the bottom wall [m]
   # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
   yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
@@ -60,7 +60,7 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   leg_time: 7.0                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 2.25 m
   leg_angle: 30.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
                                    # leg * sin(leg_angle) up the pool and leg * cos(leg_angle) across: 2.25 m legs at 30 deg
-                                   # span x 0.5 - 2.5 m and end ~5 m from the back wall, inside what the EKF's 6 m sonars cover
+                                   # span x 1.0 - 3.0 m and end ~5 m from the back wall, inside what the EKF's 6 m sonars cover
                                    # (x within ~4 m of the left wall, y within ~6 m of the back wall); outside it the EKF diverges
   speed: 0.5                       # speed along the leg, through the water [m/s]
   accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
@@ -74,7 +74,7 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   yaw_drag: 1.0                    # feed-forward yaw drag [N m per rad/s] (match uwr_7sonar.urdf.xacro)
   kv: 20.0                         # velocity feedback gain [N per m/s]
   kw: 2.0                          # yaw-rate feedback gain [N m per rad/s]
-  sway_noise: 0.00                 # disturbance: random sideways water velocity, std [m/s] (0 = off), turbulence / tether tugs
+  sway_noise: 0.05                 # disturbance: random sideways water velocity, std [m/s] (0 = off), turbulence / tether tugs
   sway_noise_tau: 2.0              # how slowly that sideways velocity wanders [s]
   yaw_noise: 20.0                  # disturbance: random water rotation rate, std [deg/s] (0 = off); at 20 the heading wanders ~12 deg std (the sonar ground truth drops out past 12.5 deg, ref_sonar_half_angle)
   yaw_noise_tau: 1.0               # how slowly that rotation wanders [s]

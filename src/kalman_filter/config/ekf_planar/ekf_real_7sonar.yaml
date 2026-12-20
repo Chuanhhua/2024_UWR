@@ -46,7 +46,7 @@
     gyro_sigma: 0.005                # gyro noise, std [rad/s]
     gyro_bias_walk: 0.0001           # how fast the gyro bias may wander [rad/s/sqrt(s)]
     # For measurement noise R
-    sonar_sigma: 0.02                # sonar range noise, std [m]
+    sonar_sigma: 0.05                # sonar range error, std [m]: the sensor noise plus the model error (cone edge, heading wobble); as in the sim, too small and the gate locks out good readings
     sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption). As in the sim: too small and the EKF over-trusts "no sideways motion" and loses its heading; a real robot (tether, currents, thrusters) slips at least as much as the sim
 
     # ---- bad readings and recovery ---- TODO: a steady wrong-wall echo still agrees with itself

@@ -39,7 +39,7 @@
     init_z_sigma: 0.5                # wide, so the first down-sonar readings correct it, std [m]
 
     min_range: 0.1                   # shortest range the sonar can measure [m]; closer predictions are skipped
-    sonar_sigma: 0.01                # sonar range noise, std [m] (the sim adds 1 cm)
+    sonar_sigma: 0.05                # sonar range error, std [m]: not just the sensor noise (the sim adds 1 cm) but the model error too (cone edge, heading wobble, beam rays). At 0.01 the gate rejected 3-5 cm disagreements, locked out the only y sonar and the EKF diverged
     sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption); at least the sim's sway_noise and current_noise combined (sqrt(0.05^2 + 0.05^2) = 0.071 with uwr_gazebo config/gazebo_7sonar.yaml), or the EKF over-trusts it and loses its heading
     max_incidence: 0.873             # most oblique beam-to-wall angle still trusted [rad] (0.873 = 50 deg)
 
