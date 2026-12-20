@@ -1,6 +1,6 @@
 # Gazebo sim with the 7-sonar robot, for the zig-zag run. The planar EKF
 # (ekf_planar_sim.launch.py, with kalman_filter config/ekf_planar/ekf_sim_7sonar.yaml)
-# reads spawn and sonar_max_range from here too, so they are set once:
+# reads spawn, sonar_max_range and sonar_half_angle from here too, so they are set once:
 #   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_7sonar
 #   ros2 launch kalman_filter ekf_planar_sim.launch.py
 # Not ROS parameters: the launch files read this file to decide what to start.
@@ -8,7 +8,8 @@
 robot: uwr_7sonar.urdf.xacro       # robot model, in uwr_description/urdf
 sonar_max_range: 6.0               # farthest echo every sonar reports [m] (the real robot has no long-range Ping1D); also the EKF's max_range
 ref_sonar_max_range: 30.0          # the three extra Ping1Ds (back, left, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them
-ref_sonar_half_angle: 0.349066     # half their beam width [rad] (0.349066 = 20 deg, a Ping1D's 40 deg beam)
+sonar_half_angle: 0.139626         # half the beam width of the EKF's sonars (the six planar ones and the down one) [rad] (0.139626 = 8 deg, a 16 deg beam); also the EKF's beam_half_angle
+ref_sonar_half_angle: 0.218166     # half the reference sonars' beam width [rad] (0.218166 = 12.5 deg, a 25 deg beam); the sonar ground truth drops out when a beam is more than this off square to its wall
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 
 spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose
@@ -43,7 +44,7 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   kw: 2.0                          # yaw-rate feedback gain [N m per rad/s]
   sway_noise: 0.00                 # disturbance: random sideways water velocity, std [m/s] (0 = off), turbulence / tether tugs
   sway_noise_tau: 2.0              # how slowly that sideways velocity wanders [s]
-  yaw_noise: 20.0                  # disturbance: random water rotation rate, std [deg/s] (0 = off); at 20 the heading wanders ~12 deg std (sonar truth drops out past 15 deg)
+  yaw_noise: 20.0                  # disturbance: random water rotation rate, std [deg/s] (0 = off); at 20 the heading wanders ~12 deg std (the sonar ground truth drops out past 12.5 deg, ref_sonar_half_angle)
   yaw_noise_tau: 1.0               # how slowly that rotation wanders [s]
   pitch_roll_noise: 5.0            # disturbance: random roll and pitch, std of each [deg] (0 = off)
   pitch_roll_noise_tau: 1.0        # how slowly the roll and pitch wander [s]

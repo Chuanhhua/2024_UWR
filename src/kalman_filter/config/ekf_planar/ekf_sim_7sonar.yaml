@@ -1,7 +1,8 @@
 # Planar EKF on the 7-sonar Gazebo sim (uwr_gazebo sim.launch.py config:=gazebo_7sonar).
 #   ros2 launch kalman_filter ekf_planar_sim.launch.py   (reads this file)
-# The start pose (init_x / init_y / init_psi) and max_range are not here: the
-# launch file takes them from uwr_gazebo config/gazebo_7sonar.yaml (spawn, sonar_max_range).
+# The start pose (init_x / init_y / init_psi), max_range and beam_half_angle are not here: the
+# launch file takes them from uwr_gazebo config/gazebo_7sonar.yaml (spawn, sonar_max_range,
+# sonar_half_angle), so the EKF's sonar model matches the simulated sonars.
 # Pool: the node's default 15 x 25 m pool; its frame is the map frame (the Gazebo world).
 # Layout matches uwr_7sonar.urdf.xacro and the unit tests: 0.15 m from the
 # centre, front / back and four corners at +-45 / +-135 deg. sonar_down is not
@@ -11,7 +12,7 @@
   ros__parameters:
     # ---- ground truth the analysis (analyze_ekf.py) scores the EKF against ----
     # /pose_gt_sonar: the three reference sonars (pool_reference), as in the real pool; needs the
-    #                 heading within 15 deg of 0 / 90 / 180 / 270, so use /pose_gt_sim with yaw:=true
+    #                 heading within 12.5 deg of 0 / 90 / 180 / 270, so use /pose_gt_sim with yaw:=true
     # /pose_gt_sim:   Gazebo's true pose (sim only). Both are recorded; analyze-ekf --truth-topic overrides this
     truth_topic: /pose_gt_sonar
 
@@ -38,7 +39,6 @@
     init_z: 0.0                      # start height of base_link [m] (0 = floating at the surface); also the z of the odom frame
     init_z_sigma: 0.5                # wide, so the first down-sonar readings correct it, std [m]
 
-    beam_half_angle: 0.1745          # half the sonar beam cone width [rad] (0.1745 = 10 deg, as in ping1d.xacro)
     min_range: 0.1                   # shortest range the sonar can measure [m]; closer predictions are skipped
     sonar_sigma: 0.01                # sonar range noise, std [m] (the sim adds 1 cm)
     sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption); at least the sim's sway_noise and current_noise combined (sqrt(0.05^2 + 0.05^2) = 0.071 with uwr_gazebo config/gazebo_7sonar.yaml), or the EKF over-trusts it and loses its heading

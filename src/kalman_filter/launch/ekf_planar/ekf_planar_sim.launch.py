@@ -9,8 +9,8 @@ bag_dir (default kf_runs): folder the bag is recorded into.
 Ground truth: both are recorded, and the analysis scores against the one named by
 truth_topic in the EKF yaml (default /pose_gt_sonar, as in the real pool):
   /pose_gt_sonar  the sonar ground truth: pool_reference, from the three extra Ping1Ds,
-                  independent of the EKF. It needs the heading within 15 deg of
-                  0 / 90 / 180 / 270, so use /pose_gt_sim for zigzag_driver yaw:=true.
+                  independent of the EKF. It needs the heading within the reference
+                  sonars' half beam width (12.5 deg) of 0 / 90 / 180 / 270, so use /pose_gt_sim for zigzag_driver yaw:=true.
   /pose_gt_sim    Gazebo's true pose (from uwr_gazebo sim.launch.py)
 
 Every launch is recorded: bag_recorder records the EKF output
@@ -51,12 +51,13 @@ def generate_launch_description():
     with open(params_file) as f:
         reset_count = yaml.safe_load(f)["/**"]["ros__parameters"]["gate_reset_count"]
 
-    # start pose and sonar range from the sim config (spawn is in the pool frame)
+    # start pose, sonar range and beam width from the sim config (spawn is in the pool frame)
     from_sim = {
         "init_x": float(sim["spawn"]["x"]),
         "init_y": float(sim["spawn"]["y"]),
         "init_psi": float(sim["spawn"]["yaw"]),
         "max_range": float(sim["sonar_max_range"]),
+        "beam_half_angle": float(sim["sonar_half_angle"]),
         "use_sim_time": True,
     }
     use_no_sideslip = ParameterValue(LaunchConfiguration("use_no_sideslip"), value_type=bool)

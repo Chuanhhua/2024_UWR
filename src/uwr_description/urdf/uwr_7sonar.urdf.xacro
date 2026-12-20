@@ -29,6 +29,7 @@
        imu_accel_std     [m/s^2] gaussian accelerometer noise, each axis
        imu_gyro_bias     [rad/s] constant gyro bias, each axis (sign random per axis, per run)
        imu_accel_bias    [m/s^2] constant accelerometer bias, each axis (sign random per axis, per run)
+       sonar_half_angle      [rad] half the beam width of the EKF's seven sonars
        ref_sonar_max_range   [m] range of the three reference Ping1Ds
        ref_sonar_half_angle  [rad] half their beam width -->
   <xacro:property name="sonar_max_range" value="$(arg sonar_max_range)"/>
@@ -50,38 +51,38 @@
 
   <!-- planar sonars: name, x, y, yaw. Order matches the EKF's sonar index. -->
   <xacro:ping1d name="sonar_front" parent="base_link_gt" max_range="${sonar_max_range}"
-                noise_std="$(arg sonar_noise_std)">
+                half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} 0 ${sonar_z}" rpy="0 0 0"/>
   </xacro:ping1d>
 
   <xacro:ping1d name="sonar_back" parent="base_link_gt" max_range="${sonar_max_range}"
-                noise_std="$(arg sonar_noise_std)">
+                half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} 0 ${sonar_z}" rpy="0 0 ${pi}"/>
   </xacro:ping1d>
 
   <xacro:ping1d name="sonar_front_left" parent="base_link_gt" max_range="${sonar_max_range}"
-                noise_std="$(arg sonar_noise_std)">
+                half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} ${sonar_h} ${sonar_z}" rpy="0 0 ${pi/4}"/>
   </xacro:ping1d>
 
   <xacro:ping1d name="sonar_front_right" parent="base_link_gt" max_range="${sonar_max_range}"
-                noise_std="$(arg sonar_noise_std)">
+                half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} ${-sonar_h} ${sonar_z}" rpy="0 0 ${-pi/4}"/>
   </xacro:ping1d>
 
   <xacro:ping1d name="sonar_back_left" parent="base_link_gt" max_range="${sonar_max_range}"
-                noise_std="$(arg sonar_noise_std)">
+                half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} ${sonar_h} ${sonar_z}" rpy="0 0 ${3*pi/4}"/>
   </xacro:ping1d>
 
   <xacro:ping1d name="sonar_back_right" parent="base_link_gt" max_range="${sonar_max_range}"
-                noise_std="$(arg sonar_noise_std)">
+                half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} ${-sonar_h} ${sonar_z}" rpy="0 0 ${-3*pi/4}"/>
   </xacro:ping1d>
 
   <!-- downward: not used by the planar EKF -->
   <xacro:ping1d name="sonar_down" parent="base_link_gt" max_range="${sonar_max_range}"
-                noise_std="$(arg sonar_noise_std)">
+                half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
   </xacro:ping1d>
 

@@ -34,7 +34,7 @@
     pool_length: 25.0                # length, along the pool (y) [m]
 
     # ---- sonar model ---- TODO: from the sonar datasheet
-    beam_half_angle: 0.1745          # half the beam cone width [rad] (0.1745 = 10 deg)
+    beam_half_angle: 0.1396          # half the beam cone width [rad] (0.1396 = 8 deg, a 16 deg beam)
     min_range: 0.3                   # shortest range the sonar can measure [m]
     max_range: 5.0                   # longest range the sonar can measure [m]
     max_incidence: 0.873             # most oblique beam-to-wall angle still trusted [rad] (0.873 = 50 deg)

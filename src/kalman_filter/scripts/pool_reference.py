@@ -123,7 +123,7 @@ class PoolReference(Node):
         down_topic = self.declare_parameter('ref_down_topic', '/sonar/sonar_ref_down/range').value
         self.down_mount = tuple(self.declare_parameter('ref_down_mount', [0.07, 0.0, -0.3]).value)
         self.depth = self.declare_parameter('pool_depth', 2.0).value
-        self.half_angle = self.declare_parameter('ref_beam_half_angle', 0.2618).value
+        self.half_angle = self.declare_parameter('ref_beam_half_angle', 0.2182).value  # 12.5 deg, a 25 deg beam
         self.pool = (self.declare_parameter('pool_width', 15.0).value,
                      self.declare_parameter('pool_length', 25.0).value)
         self.init_psi = self.declare_parameter('init_psi', math.pi / 2).value
