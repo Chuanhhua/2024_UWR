@@ -2,8 +2,10 @@
 
   ros2 launch kalman_filter ekf_planar_sim.launch.py
   ros2 launch kalman_filter ekf_planar_sim.launch.py use_no_sideslip:=true    # for a robot that only moves forward (zigzag_driver yaw:=true)
+  ros2 launch kalman_filter ekf_planar_sim.launch.py use_sonar:=false         # IMU dead reckoning, a baseline
 
 use_no_sideslip (default false): assume the robot does not move sideways.
+use_sonar (default true): false ignores the horizontal sonars, so the filter only integrates the IMU.
 gate_reset_count (default: the EKF yaml's): rejections in a row before recovery; 0 turns recovery off.
 bag_dir (default kf_runs): folder the bag is recorded into.
 Ground truth: both are recorded, and the analysis scores against the one named by
@@ -69,6 +71,7 @@ def generate_launch_description():
         output="screen",
         parameters=[params_file, from_sim, {
             "use_no_sideslip": use_no_sideslip,
+            "use_sonar": ParameterValue(LaunchConfiguration("use_sonar"), value_type=bool),
             "gate_reset_count": ParameterValue(LaunchConfiguration("gate_reset_count"), value_type=int)}],
     )
     # the sonar ground truth (/pose_gt_sonar), from the three extra Ping1Ds, independent of the EKF
@@ -109,11 +112,14 @@ def generate_launch_description():
     argument = DeclareLaunchArgument(
         "use_no_sideslip", default_value="false",
         description="true: apply the no-sideslip update; false: skip it, for a robot that strafes")
+    sonar_argument = DeclareLaunchArgument(
+        "use_sonar", default_value="true",
+        description="false: ignore the horizontal sonars (IMU dead reckoning, a baseline)")
     reset_argument = DeclareLaunchArgument(
         "gate_reset_count", default_value=str(reset_count),
         description="rejected sonar readings in a row before the EKF recovers; 0: never")
     bag_argument = DeclareLaunchArgument(
         "bag_dir", default_value=os.path.join(os.environ.get("PIXI_PROJECT_ROOT", os.getcwd()), "kf_runs"),
         description="folder the bag is recorded into")
-    return LaunchDescription([argument, reset_argument, bag_argument,
+    return LaunchDescription([argument, sonar_argument, reset_argument, bag_argument,
                               ekf_planar_node, reference, recorder])

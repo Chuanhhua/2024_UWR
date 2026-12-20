@@ -47,7 +47,11 @@ def make_sim(context):
                  f" sonar_noise_std:={noise['sonar_std']}"
                  f" imu_gyro_std:={noise['imu_gyro_std']} imu_accel_std:={noise['imu_accel_std']}"
                  f" imu_gyro_bias:={noise['imu_gyro_bias']} imu_accel_bias:={noise['imu_accel_bias']}")
-    if 'sonar_half_angle' in cfg:         # beam width of the EKF's sonars (7-sonar robot)
+    if 'imu_bias_drift_tau' in noise:     # IMU bias drift (7-sonar robot)
+        xacro_cmd += (f" imu_gyro_bias_drift:={noise['imu_gyro_bias_drift']}"
+                      f" imu_accel_bias_drift:={noise['imu_accel_bias_drift']}"
+                      f" imu_bias_drift_tau:={noise['imu_bias_drift_tau']}")
+    if 'sonar_half_angle' in cfg:        # beam width of the EKF's sonars (7-sonar robot)
         xacro_cmd += f" sonar_half_angle:={cfg['sonar_half_angle']}"
     if 'ref_sonar_max_range' in cfg:      # reference Ping1Ds (7-sonar robot)
         xacro_cmd += (f" ref_sonar_max_range:={cfg['ref_sonar_max_range']}"

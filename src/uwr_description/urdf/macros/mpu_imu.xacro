@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- helper: the same gaussian noise on x, y, z, a constant bias, and a bias that drifts.
+       Constant: Gazebo draws each axis's bias once when the sensor loads (bias_stddev 0:
+       exactly bias_mean) and, with equal probability, flips its sign, so each
+       axis gets +bias or -bias for the whole run.
+       Drift: a first-order Gauss-Markov process added on top, driven by dynamic_bias_stddev
+       with correlation time drift_tau [s] (0 = off), so the bias wanders during the run. -->
+  <xacro:macro name="noise_one" params="stddev bias drift drift_tau">
+    <noise type="gaussian"><mean>0</mean><stddev>${stddev}</stddev><bias_mean>${bias}</bias_mean>
+      <dynamic_bias_stddev>${drift}</dynamic_bias_stddev>
+      <dynamic_bias_correlation_time>${drift_tau}</dynamic_bias_correlation_time></noise>
+  </xacro:macro>
+  <xacro:macro name="noise_xyz" params="stddev bias:=0 drift:=0 drift_tau:=0">
+    <x><xacro:noise_one stddev="${stddev}" bias="${bias}" drift="${drift}" drift_tau="${drift_tau}"/></x>
+    <y><xacro:noise_one stddev="${stddev}" bias="${bias}" drift="${drift}" drift_tau="${drift_tau}"/></y>
+    <z><xacro:noise_one stddev="${stddev}" bias="${bias}" drift="${drift}" drift_tau="${drift_tau}"/></z>
+  </xacro:macro>
+
+  <xacro:macro name="mpu_imu" params="parent *origin name:=imu rate:=100
+                                      gyro_std:=0.0012 accel_std:=0.006
+                                      gyro_bias:=0 accel_bias:=0
+                                      gyro_bias_drift:=0 accel_bias_drift:=0 bias_drift_tau:=0">
+    <joint name="${name}_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="${name}_link"/>
+      <xacro:insert_block name="origin"/>
+    </joint>
+
+    <link name="${name}_link">
+      <visual>
+        <geometry>
+          <box size="0.06 0.04 0.02"/>
+        </geometry>
+        <material name="blue"/>
+      </visual>
+      <xacro:box_inertia m="0.05" x="0.06" y="0.04" z="0.02"/>
+    </link>
+
+    <gazebo reference="${name}_link">
+      <sensor name="${name}" type="imu">
+        <topic>${name}</topic>
+        <gz_frame_id>${name}_link</gz_frame_id>
+        <update_rate>${rate}</update_rate>
+        <always_on>true</always_on>
+        <imu>
+          <orientation_reference_frame>
+            <localization>ENU</localization>
+          </orientation_reference_frame>
+          <angular_velocity><xacro:noise_xyz stddev="${gyro_std}" bias="${gyro_bias}"
+                                             drift="${gyro_bias_drift}" drift_tau="${bias_drift_tau}"/></angular_velocity>
+          <linear_acceleration><xacro:noise_xyz stddev="${accel_std}" bias="${accel_bias}"
+                                                drift="${accel_bias_drift}" drift_tau="${bias_drift_tau}"/></linear_acceleration>
+        </imu>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+</robot>

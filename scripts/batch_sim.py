@@ -4,6 +4,7 @@
   pixi run batch-sim --name baseline -n 30 --jobs 2
   pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true --truth-topic /pose_gt_sim
   pixi run batch-sim --name no_recovery -n 30 --ekf gate_reset_count:=0
+  pixi run batch-sim --name dead_reckoning -n 30 --dead-reckoning
 
 Every run is a fresh launch: headless Gazebo, the EKF, then the zig-zag driver,
 recorded into its own bag with both ground truths, /pose_gt_sonar (the reference
@@ -14,6 +15,9 @@ conditions gives both the same disturbances, so they can be compared run by run
 
   --ekf ARG      launch argument for ekf_planar_sim.launch.py, e.g. use_no_sideslip:=true; repeatable
   --driver ARG   parameter for zigzag_driver, e.g. yaw:=true; repeatable
+  --dead-reckoning  the baseline: the EKF ignores the horizontal sonars and only integrates
+                 the IMU (the same as --ekf use_sonar:=false). Same seeds, so it pairs with
+                 the other conditions run by run
   --truth-topic  ground truth the analysis scores against: /pose_gt_sonar or /pose_gt_sim
                  (default: truth_topic in the EKF yaml, /pose_gt_sonar). The analysis also
                  checks the sonar ground truth against Gazebo's in every run. With
@@ -209,9 +213,13 @@ def main():
     parser.add_argument('-j', '--jobs', type=int, default=1, help='sims run at the same time (default 1)')
     parser.add_argument('--truth-topic', choices=['/pose_gt_sonar', '/pose_gt_sim'],
                         help="ground truth for the analysis (default: the EKF yaml's truth_topic)")
+    parser.add_argument('--dead-reckoning', action='store_true',
+                        help='IMU only: the EKF ignores the horizontal sonars (--ekf use_sonar:=false)')
     args = parser.parse_args()
     if not 1 <= args.jobs <= 20:
         parser.error('--jobs must be 1 to 20')
+    if args.dead_reckoning:
+        args.ekf.append('use_sonar:=false')
 
     batch = os.path.join(ROOT, 'kf_runs', 'batch', f"{args.name}_{time.strftime('%Y_%m_%d_%H_%M_%S')}")
     os.makedirs(batch)

@@ -5,6 +5,7 @@
 //                                              than max_imu_gap is bridged at constant velocity
 //   range_topics (sensor_msgs/Range, one per sonar), or if that is empty
 //   sonar_topic (sonar_msgs/ThreeSonarDepth)   one range update per configured sonar
+//                                              (none if use_sonar is false: IMU dead reckoning)
 //   depth_topic (sensor_msgs/Range)            the down sonar: z, allowing for roll and pitch.
 //                                              Empty: z is not estimated and stays at init_z
 //
@@ -144,8 +145,11 @@ public:
     tilt_compensate_ = declare_parameter("tilt_compensate", true);
     gravity_ = declare_parameter("gravity", 9.80665);
     max_imu_gap_ = declare_parameter("max_imu_gap", 0.5);
-    // false: skip the no-sideslip update, for a robot that moves sideways (strafes)
-    use_no_sideslip_ = declare_parameter("use_no_sideslip", true);
+    // true: apply the no-sideslip update, only for a robot that does not move sideways (strafe)
+    use_no_sideslip_ = declare_parameter("use_no_sideslip", false);
+    // false: ignore the horizontal sonars, so the filter is IMU dead reckoning (a baseline);
+    // the down sonar (depth_topic) is not affected
+    use_sonar_ = declare_parameter("use_sonar", true);
     // ground truth the offline analysis (analyze_ekf.py) scores this EKF against; not used by
     // the filter, only declared and logged so each run records which one it was set up for
     const std::string truth_topic = declare_parameter("truth_topic", std::string("/pose_gt_sonar"));
@@ -230,10 +234,11 @@ public:
     stats_timer_ = create_wall_timer(std::chrono::seconds(5), [this]
                                      { log_stats(); });
 
-    RCLCPP_INFO(get_logger(), "EKF started at pool (%.2f, %.2f), heading %.1f deg, %zu sonars, no-sideslip update %s, "
+    RCLCPP_INFO(get_logger(), "EKF started at pool (%.2f, %.2f), heading %.1f deg, %zu sonars%s, no-sideslip update %s, "
                 "ground truth %s",
                 x0(EkfPlanar::PX), x0(EkfPlanar::PY), x0(EkfPlanar::PSI) * 180 / M_PI,
-                ekf_.params().sonars.size(), use_no_sideslip_ ? "on" : "off", truth_topic.c_str());
+                ekf_.params().sonars.size(), use_sonar_ ? "" : " (ignored: IMU dead reckoning)",
+                use_no_sideslip_ ? "on" : "off", truth_topic.c_str());
   }
 
 private:
@@ -512,9 +517,9 @@ private:
   //   range:       the measured range [m]
   void update_from_sonar(size_t sonar_index, double range)
   {
-    if (!have_imu_)
+    if (!have_imu_ || !use_sonar_)
     {
-      return; // wait until predict has a time base
+      return; // wait until predict has a time base; or dead reckoning
     }
 
     const SonarResult result = ekf_.update_sonar(static_cast<int>(sonar_index), range);
@@ -696,7 +701,7 @@ private:
   double roll_ = 0.0, pitch_ = 0.0; // from the latest IMU sample, for the down sonar
   double accel_bias_z_ = 0.0;       // measured vertical accel bias [m/s^2]
   int depth_used_ = 0, depth_rejected_ = 0;
-  bool publish_tf_ = true, tilt_compensate_ = true, use_no_sideslip_ = true;
+  bool publish_tf_ = true, tilt_compensate_ = true, use_no_sideslip_ = false, use_sonar_ = true;
   double min_confidence_ = 50, max_imu_gap_ = 0.5;
 
   // ----- IMU timing -----

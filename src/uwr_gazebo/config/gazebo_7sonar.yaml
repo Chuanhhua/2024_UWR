@@ -6,8 +6,8 @@
 # Not ROS parameters: the launch files read this file to decide what to start.
 
 robot: uwr_7sonar.urdf.xacro       # robot model, in uwr_description/urdf
-sonar_max_range: 6.0               # farthest echo every sonar reports [m] (the real robot has no long-range Ping1D); also the EKF's max_range
-ref_sonar_max_range: 30.0          # the three extra Ping1Ds (back, left, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them
+sonar_max_range: 6.0               # farthest echo the EKF's seven sonars report [m] (generic 6 m sonars, not Ping1Ds); also the EKF's max_range
+ref_sonar_max_range: 100.0         # range of the three extra Ping1Ds (100 m) (back, left, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them
 sonar_half_angle: 0.139626         # half the beam width of the EKF's sonars (the six planar ones and the down one) [rad] (0.139626 = 8 deg, a 16 deg beam); also the EKF's beam_half_angle
 ref_sonar_half_angle: 0.218166     # half the reference sonars' beam width [rad] (0.218166 = 12.5 deg, a 25 deg beam); the sonar ground truth drops out when a beam is more than this off square to its wall
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
@@ -19,17 +19,27 @@ spawn:                             # spawn pose (map = pool frame, origin at the
   yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
 noise:                             # sensor noise and bad sonar readings added by the sim; keep the EKF's own sigmas at or above the stds
   sonar_std: 0.01                  # sonar range noise, std [m], on every sonar ray
-  imu_gyro_std: 0.0012             # IMU gyro noise, std [rad/s], each axis
-  imu_accel_std: 0.006             # IMU accelerometer noise, std [m/s^2], each axis
+  # IMU: an MPU-6050-class MEMS (the real robot's). Datasheet noise density: gyro 0.005 deg/s/sqrt(Hz),
+  # accel 400 ug/sqrt(Hz); at 100 Hz that is 0.0009 rad/s and 0.04 m/s^2 std
+  imu_gyro_std: 0.0012             # IMU gyro noise, std [rad/s], each axis (a little above the datasheet's 0.0009)
+  imu_accel_std: 0.04              # IMU accelerometer noise, std [m/s^2], each axis
   imu_gyro_bias: 0.002             # IMU gyro bias [rad/s] (0.11 deg/s), each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_gyro_bias)
   imu_accel_bias: 0.05             # IMU accelerometer bias [m/s^2], each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_accel_bias)
+  # Bias drift during the run, which the start measurement cannot remove: Gazebo's dynamic_bias_stddev,
+  # a first-order Gauss-Markov bias. Measured in a still sim, it acts as a random walk: over t << tau
+  # the bias moves about drift * sqrt(t) (and settles at a std of drift * sqrt(tau / 2)).
+  # Not in the MPU datasheet; estimates (bias instability, warm-up and temperature): over a 100 s run the
+  # gyro bias moves ~0.03 deg/s and the accel bias ~1 mg. Measure the real IMU (Allan variance) to replace them.
+  imu_gyro_bias_drift: 0.00005     # gyro bias random walk [rad/s/sqrt(s)], each axis; keep the EKF's gyro_bias_walk at or above it
+  imu_accel_bias_drift: 0.001      # accel bias random walk [m/s^2/sqrt(s)], each axis
+  imu_bias_drift_tau: 300.0        # correlation time of both drifts [s]
   sonar_dropout: 0.05              # probability a sonar reading is lost (no echo, published as +inf)
   sonar_outlier: 0.02              # probability a sonar reading is a spurious echo (random range, min to max)
   sonar_seed: 0                    # random seed for the dropouts and outliers, so a run can be repeated
 
 zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its only ROS parameter of its own is yaw)
   legs: 4                          # number of legs, alternating 45 / 135 deg, with a 90 deg turn between them if run with yaw:=true
-  leg_time: 8.0                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 2.75 m
+  leg_time: 9.375                  # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.44 m
   speed: 0.5                       # speed along the leg, through the water [m/s]
   accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
   yaw_rate: 45.0                   # turn rate [deg/s]

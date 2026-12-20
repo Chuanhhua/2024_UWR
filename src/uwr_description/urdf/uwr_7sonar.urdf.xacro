@@ -11,7 +11,7 @@
   <material name="green"><color rgba="0.1 0.8 0.3 1"/></material>   <!-- the reference Ping1Ds -->
   <xacro:include filename="macros/inertia.xacro"/>
   <xacro:include filename="macros/ping1d.xacro"/>
-  <xacro:include filename="macros/mti_imu.xacro"/>
+  <xacro:include filename="macros/mpu_imu.xacro"/>
   <xacro:property name="L" value="0.3"/>    <!-- length along x (m) -->
   <xacro:property name="W" value="0.3"/>    <!-- width along y (m) -->
   <xacro:property name="H" value="0.05"/>   <!-- height along z (m) -->
@@ -23,14 +23,17 @@
   <!-- Required xacro args, no defaults: uwr_gazebo sim.launch.py passes them from
        config/gazebo_7sonar.yaml, the only place they are set (a missing one fails
        with "Undefined substitution argument"):
-       sonar_max_range   [m] farthest echo every sonar reports (30 = Ping1D)
+       sonar_max_range   [m] farthest echo the EKF's seven sonars report (generic 6 m sonars)
        sonar_noise_std   [m] gaussian range noise on every sonar ray
        imu_gyro_std      [rad/s] gaussian gyro noise, each axis
        imu_accel_std     [m/s^2] gaussian accelerometer noise, each axis
        imu_gyro_bias     [rad/s] constant gyro bias, each axis (sign random per axis, per run)
        imu_accel_bias    [m/s^2] constant accelerometer bias, each axis (sign random per axis, per run)
+       imu_gyro_bias_drift   [rad/s/sqrt(s)] gyro bias random walk (Gazebo dynamic_bias_stddev), each axis
+       imu_accel_bias_drift  [m/s^2/sqrt(s)] the same for the accelerometer
+       imu_bias_drift_tau    [s] correlation time of both drifts
        sonar_half_angle      [rad] half the beam width of the EKF's seven sonars
-       ref_sonar_max_range   [m] range of the three reference Ping1Ds
+       ref_sonar_max_range   [m] range of the three reference Ping1Ds (100 m)
        ref_sonar_half_angle  [rad] half their beam width -->
   <xacro:property name="sonar_max_range" value="$(arg sonar_max_range)"/>
 
@@ -105,10 +108,12 @@
     <origin xyz="0.07 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
   </xacro:ping1d>
 
-  <xacro:mti_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
-                 gyro_bias="$(arg imu_gyro_bias)" accel_bias="$(arg imu_accel_bias)">
+  <xacro:mpu_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
+                 gyro_bias="$(arg imu_gyro_bias)" accel_bias="$(arg imu_accel_bias)"
+                 gyro_bias_drift="$(arg imu_gyro_bias_drift)" accel_bias_drift="$(arg imu_accel_bias_drift)"
+                 bias_drift_tau="$(arg imu_bias_drift_tau)">
     <origin xyz="0 0 0.035" rpy="0 0 0"/>
-  </xacro:mti_imu>
+  </xacro:mpu_imu>
 
   <!-- water drag: force = coefficient x velocity. Only the linear terms are used:
       xU/yV/zW for movement (N per m/s), kP/mQ/nR for rotation. 0 = off. -->
