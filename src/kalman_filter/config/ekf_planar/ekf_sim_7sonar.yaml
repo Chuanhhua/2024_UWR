@@ -23,8 +23,7 @@
                    /sonar/sonar_back_left/range, /sonar/sonar_back_right/range]
     sonar_ox:    [0.15, -0.15, 0.15, 0.15, -0.15, -0.15]                   # sonar mount position along the body x axis (forward) [m]
     sonar_oy:    [0.0, 0.0, 0.15, -0.15, 0.15, -0.15]                      # sonar mount position along the body y axis (left) [m]
-    sonar_alpha: [0.0, 3.141592653589793, 0.7853981633974483, -0.7853981633974483,   # beam direction in the body frame [rad]: 0 = forward, CCW positive
-                  2.356194490169063, -2.356194490169063]
+    # sonar_alpha (beam directions) comes from uwr_gazebo config/gazebo_7sonar.yaml (sonar_corner_angle), set by the launch file
 
 
     # ---- depth (z up, 0 at the water surface) ----
@@ -47,7 +46,7 @@
     # ---- noise the EKF assumes ----
     gyro_sigma: 0.005                # gyro noise, std [rad/s]
     gyro_bias_walk: 0.0001           # how fast the gyro bias may wander [rad/s/sqrt(s)]
-    accel_sigma: 0.05                # accelerometer noise, std [m/s^2] (also covers small biases)
+    accel_sigma: 0.15                # accelerometer noise, std [m/s^2]; also covers the tilt error of the IMU orientation (~0.5 deg on an MPU leaks ~0.1 m/s^2 of gravity), or the EKF over-trusts the accelerometer, gates the sonars and diverges
 
     # ---- bad readings ----
     gate_chi2: 6.63                  # reject a sonar reading whose innovation^2 / S exceeds this (6.63 = 99%)

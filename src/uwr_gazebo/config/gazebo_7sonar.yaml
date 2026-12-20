@@ -9,11 +9,12 @@ robot: uwr_7sonar.urdf.xacro       # robot model, in uwr_description/urdf
 sonar_max_range: 6.0               # farthest echo the EKF's seven sonars report [m] (generic 6 m sonars, not Ping1Ds); also the EKF's max_range
 ref_sonar_max_range: 100.0         # range of the three extra Ping1Ds (100 m) (back, left, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them
 sonar_half_angle: 0.139626         # half the beam width of the EKF's sonars (the six planar ones and the down one) [rad] (0.139626 = 8 deg, a 16 deg beam); also the EKF's beam_half_angle
+sonar_corner_angle: 1.0471975511965976  # the four corner sonars point at +-this and +-(180 deg - this) from forward [rad] (1.0472 = 60 deg; was 45). Facing up the pool, 60 deg meets the side walls at 30 deg, inside the EKF's max_incidence even as the heading wobbles; also the EKF's sonar_alpha
 ref_sonar_half_angle: 0.218166     # half the reference sonars' beam width [rad] (0.218166 = 12.5 deg, a 25 deg beam); the sonar ground truth drops out when a beam is more than this off square to its wall
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 
 spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose
-  x: 2.0                           # across the pool, from the left wall [m] (the zig-zag start)
+  x: 0.5                           # across the pool, from the left wall [m] (the zig-zag start)
   y: 0.5                           # along the pool, from the bottom wall [m]
   # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
   yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
@@ -32,14 +33,35 @@ noise:                             # sensor noise and bad sonar readings added b
   # gyro bias moves ~0.03 deg/s and the accel bias ~1 mg. Measure the real IMU (Allan variance) to replace them.
   imu_gyro_bias_drift: 0.00005     # gyro bias random walk [rad/s/sqrt(s)], each axis; keep the EKF's gyro_bias_walk at or above it
   imu_accel_bias_drift: 0.001      # accel bias random walk [m/s^2/sqrt(s)], each axis
-  imu_bias_drift_tau: 300.0        # correlation time of both drifts [s]
+  imu_bias_drift_tau: 300.0        # correlation time of both drifts [s] (also the reference IMU's)
+  # Reference IMU, an Xsens MTi-630-class sensor (pool_reference's heading; the EKF does not use it).
+  # Datasheet: gyro 0.007 deg/s/sqrt(Hz), accel 60 ug/sqrt(Hz), gyro bias stability 8 deg/h
+  ref_imu_gyro_std: 0.0012         # gyro noise, std [rad/s] (0.007 deg/s/sqrt(Hz) at 100 Hz)
+  ref_imu_accel_std: 0.006         # accel noise, std [m/s^2] (60 ug/sqrt(Hz) at 100 Hz)
+  ref_imu_gyro_bias: 0.002         # constant gyro bias [rad/s]; measured at the start, like the MPU's
+  ref_imu_accel_bias: 0.005        # constant accel bias [m/s^2] (~0.5 mg, factory calibrated)
+  ref_imu_gyro_bias_drift: 0.000003   # gyro bias random walk [rad/s/sqrt(s)]: ~0.002 deg/s over 100 s (8 deg/h class)
+  ref_imu_accel_bias_drift: 0.00002   # accel bias random walk [m/s^2/sqrt(s)]
+
   sonar_dropout: 0.05              # probability a sonar reading is lost (no echo, published as +inf)
   sonar_outlier: 0.02              # probability a sonar reading is a spurious echo (random range, min to max)
   sonar_seed: 0                    # random seed for the dropouts and outliers, so a run can be repeated
 
+# Gazebo's IMU orientation is the exact pose; each emulator republishes an IMU with the
+# orientation computed from its own gyro and accelerometer (yaw: integrated gyro, no
+# magnetometer), as the real chip does. See uwr_gazebo scripts/imu_emulator.py
+imu_emulators:
+  - {input_topic: /imu/raw, output_topic: /imu/data}             # the MPU: the EKF's IMU
+  - {input_topic: /imu_ref/raw, output_topic: /imu_ref/data,     # the MTi: pool_reference's heading;
+     bias_duration: 10.0}                                       # a longer still window: its bias error sets the reference heading drift
+
 zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its only ROS parameter of its own is yaw)
-  legs: 4                          # number of legs, alternating 45 / 135 deg, with a 90 deg turn between them if run with yaw:=true
-  leg_time: 9.375                  # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.44 m
+  legs: 4                          # number of legs, alternating leg_angle / 180 - leg_angle, with a turn between them if run with yaw:=true
+  leg_time: 7.0                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 2.25 m
+  leg_angle: 30.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
+                                   # leg * sin(leg_angle) up the pool and leg * cos(leg_angle) across: 2.25 m legs at 30 deg
+                                   # span x 0.5 - 2.5 m and end ~5 m from the back wall, inside what the EKF's 6 m sonars cover
+                                   # (x within ~4 m of the left wall, y within ~6 m of the back wall); outside it the EKF diverges
   speed: 0.5                       # speed along the leg, through the water [m/s]
   accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
   yaw_rate: 45.0                   # turn rate [deg/s]
@@ -70,8 +92,14 @@ bridge:                            # ROS-Gazebo bridge (parameter_bridge format;
     gz_type_name: gz.msgs.Clock
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /imu/data
+  - ros_topic_name: /imu/raw         # orientation exact; imu_emulator makes /imu/data
     gz_topic_name: /imu
+    ros_type_name: sensor_msgs/msg/Imu
+    gz_type_name: gz.msgs.IMU
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /imu_ref/raw     # the reference MTi; imu_emulator makes /imu_ref/data
+    gz_topic_name: /imu_ref
     ros_type_name: sensor_msgs/msg/Imu
     gz_type_name: gz.msgs.IMU
     direction: GZ_TO_ROS

@@ -30,6 +30,11 @@ install(PROGRAMS scripts/zigzag_driver.py
   RENAME zigzag_driver
 )
 
+install(PROGRAMS scripts/imu_emulator.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME imu_emulator
+)
+
 
 
 if(BUILD_TESTING)

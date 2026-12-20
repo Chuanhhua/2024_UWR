@@ -5,7 +5,8 @@ noise, start pose, TF) comes from kalman_filter/config/ekf_planar/ekf_real_7sona
 
 pool_reference also starts: with three extra Ping1Ds published as
 /sonar/sonar_ref_back/range, /sonar/sonar_ref_left/range and (pointing down, for z)
-/sonar/sonar_ref_down/range (sensor_msgs/Range),
+/sonar/sonar_ref_down/range (sensor_msgs/Range), and its heading from the reference
+IMU (an Xsens MTi, ref_imu_topic),
 it publishes the measured position on /pose_gt_sonar, the sonar ground truth the
 analysis scores against (truth_topic in the EKF yaml).
 
@@ -66,6 +67,7 @@ def generate_launch_description():
                     "/ekf_planar/sonar_diagnostics",
                     "/ekf_planar/depth_diagnostics",
                     "/imu/data",
+                    "/imu_ref/data",
                     "/tf",
                     "/tf_static",
                     "/run_in_progress",

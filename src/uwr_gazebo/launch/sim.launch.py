@@ -16,7 +16,9 @@ pose and sonar range from the same config):
   ros2 launch kalman_filter ekf_planar_sim.launch.py
 
 Starts: Gazebo with the pool, robot_state_publisher, the robot spawn, the
-ROS-Gazebo bridge, the sonar converter and foxglove_bridge (ws://localhost:8765).
+ROS-Gazebo bridge, the sonar converter, the config's IMU emulators (imu_emulators:
+an orientation computed from the IMU's own gyro and accelerometer, instead of
+Gazebo's exact one) and foxglove_bridge (ws://localhost:8765).
 """
 import math
 import os
@@ -51,8 +53,13 @@ def make_sim(context):
         xacro_cmd += (f" imu_gyro_bias_drift:={noise['imu_gyro_bias_drift']}"
                       f" imu_accel_bias_drift:={noise['imu_accel_bias_drift']}"
                       f" imu_bias_drift_tau:={noise['imu_bias_drift_tau']}")
-    if 'sonar_half_angle' in cfg:        # beam width of the EKF's sonars (7-sonar robot)
+    if 'ref_imu_gyro_std' in noise:       # reference IMU (7-sonar robot)
+        xacro_cmd += ''.join(f" ref_imu_{k}:={noise['ref_imu_' + k]}" for k in (
+            'gyro_std', 'accel_std', 'gyro_bias', 'accel_bias', 'gyro_bias_drift', 'accel_bias_drift'))
+    if 'sonar_half_angle' in cfg:       # beam width of the EKF's sonars (7-sonar robot)
         xacro_cmd += f" sonar_half_angle:={cfg['sonar_half_angle']}"
+    if 'sonar_corner_angle' in cfg:       # direction of the corner sonars (7-sonar robot)
+        xacro_cmd += f" sonar_corner_angle:={cfg['sonar_corner_angle']}"
     if 'ref_sonar_max_range' in cfg:      # reference Ping1Ds (7-sonar robot)
         xacro_cmd += (f" ref_sonar_max_range:={cfg['ref_sonar_max_range']}"
                       f" ref_sonar_half_angle:={cfg['ref_sonar_half_angle']}")
@@ -97,6 +104,13 @@ def make_sim(context):
                                   'sonar_outlier': float(noise['sonar_outlier']),
                                   'sonar_seed': int(seed or noise['sonar_seed'])}])
 
+    # Gazebo's IMU orientation is exact: each emulator republishes an IMU with the orientation
+    # computed from its own gyro and accelerometer, as the real chip does
+    emulators = [Node(package='uwr_gazebo', executable='imu_emulator', output='screen',
+                      name='imu_emulator' + e['input_topic'].replace('/', '_').removesuffix('_raw'),
+                      parameters=[{'use_sim_time': True, **e}])
+                 for e in cfg.get('imu_emulators', [])]
+
     # live connection for Foxglove: ws://localhost:8765
     foxglove = Node(package='foxglove_bridge', executable='foxglove_bridge', output='screen',
                     parameters=[{'use_sim_time': True}])
@@ -104,7 +118,7 @@ def make_sim(context):
     print(f"[sim.launch.py] {name}: {cfg['robot']} at pool ({spawn['x']}, {spawn['y']}), "
           f"heading {math.degrees(spawn['yaw']):.0f} deg, sonars {cfg['sonar_max_range']} m, "
           f"{len(topics)} bridged topics")
-    return [gazebo, rsp, spawner, bridge, converter, foxglove]
+    return [gazebo, rsp, spawner, bridge, converter, *emulators, foxglove]
 
 
 def generate_launch_description():

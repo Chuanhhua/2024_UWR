@@ -10,14 +10,19 @@ independent of it.
 
   in:  ref_range_topics (sensor_msgs/Range)  back sonar, left sonar
        ref_down_topic   (sensor_msgs/Range)  down sonar
-       imu_topic        (sensor_msgs/Imu)    orientation: heading, and tilt for z
+       ref_imu_topic    (sensor_msgs/Imu)    orientation: heading, and tilt for z. The
+                                             reference IMU (an Xsens MTi, magnetometer off),
+                                             not the EKF's MPU, so the reference heading does
+                                             not share the EKF's gyro errors
   out: /pose_gt_sonar  (nav_msgs/Odometry)  x, y, heading in the pool frame, and z
                                              (up, 0 at the water surface): the sonar
                                              ground truth, in the sim and the real pool
                                              (Gazebo's own is /pose_gt_sim, sim only)
 
-Heading: init_psi plus how far the IMU's yaw has turned since the first sample,
-so start this node with the robot placed at init_psi.
+Heading: init_psi plus how far the reference IMU's yaw has turned since the first
+sample, so start this node with the robot placed at init_psi. Without a
+magnetometer that yaw is integrated gyro, so it drifts slowly (an MTi: a fraction
+of a degree over a run).
 
 z allows for roll and pitch (the mount moves, and a beam tilted past half its
 width reaches the floor at a slant). It is NaN when the down sonar has no recent
@@ -137,7 +142,7 @@ class PoolReference(Node):
         self.latest = [(None, -math.inf)] * sonars        # accepted range, time
 
         self.pub = self.create_publisher(Odometry, '/pose_gt_sonar', 10)
-        self.create_subscription(Imu, self.declare_parameter('imu_topic', '/imu/data').value,
+        self.create_subscription(Imu, self.declare_parameter('ref_imu_topic', '/imu_ref/data').value,
                                  self.on_imu, qos_profile_sensor_data)
         for i, topic in enumerate(topics):
             self.create_subscription(Range, topic, lambda msg, i=i: self.on_range(i, msg),

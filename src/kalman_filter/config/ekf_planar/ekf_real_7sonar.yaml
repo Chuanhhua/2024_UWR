@@ -10,7 +10,8 @@
     truth_topic: /pose_gt_sonar
 
     # ---- inputs ----
-    imu_topic: /imu/data  # IMU (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity. TODO: the Xsens driver's topic
+    imu_topic: /imu/data  # IMU (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity. TODO: the MPU driver's topic
+    ref_imu_topic: /imu_ref/data  # pool_reference only: the reference IMU (Xsens MTi, magnetometer off) it takes its heading from; not the EKF's MPU. TODO: the Xsens driver's topic
     # one sensor_msgs/Range topic per sonar, in EKF order. TODO: the real sonar driver's topics
     range_topics: [/sonar/sonar_front/range, 
                     /sonar/sonar_back/range,    
@@ -26,8 +27,8 @@
     # ---- sonar layout (body frame: x forward, y left, from base_link) ---- TODO: measure on the robot; these are the design values
     sonar_ox:    [0.15, -0.15, 0.15, 0.15, -0.15, -0.15]                   # mount position along x (forward) [m]
     sonar_oy:    [0.0, 0.0, 0.15, -0.15, 0.15, -0.15]                      # mount position along y (left) [m]
-    sonar_alpha: [0.0, 3.141592653589793, 0.7853981633974483, -0.7853981633974483,   # beam direction [rad]: 0 = forward, CCW positive
-                  2.356194490169063, -2.356194490169063]
+    sonar_alpha: [0.0, 3.141592653589793, 1.0471975511965976, -1.0471975511965976,   # beam direction [rad]: 0 = forward, CCW positive; corners at +-60 / +-120 deg
+                  2.0943951023931957, -2.0943951023931957]                    # (as the sim's sonar_corner_angle): facing up the pool they meet the side walls at 30 deg
 
     # ---- pool ---- TODO: measure; the pool frame's origin is the left / bottom wall corner
     pool_width: 15.0                 # width, across the pool (x) [m]
@@ -41,7 +42,7 @@
 
     # ---- noise the EKF assumes ---- TODO: estimate from a bag of the robot sitting still (std of each signal)
     # For process noise Q
-    accel_sigma: 0.05                # accelerometer noise, std [m/s^2] (also covers small biases)
+    accel_sigma: 0.15                # accelerometer noise, std [m/s^2]; also covers the tilt error of the IMU orientation (~0.5 deg on an MPU leaks ~0.1 m/s^2 of gravity), or the EKF over-trusts the accelerometer, gates the sonars and diverges
     gyro_sigma: 0.005                # gyro noise, std [rad/s]
     gyro_bias_walk: 0.0001           # how fast the gyro bias may wander [rad/s/sqrt(s)]
     # For measurement noise R

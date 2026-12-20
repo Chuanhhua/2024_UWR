@@ -9,10 +9,10 @@ controller.
 Pool frame: x across the pool from the left wall, y along it from the bottom
 wall, heading psi from +x (90 deg = straight up the pool).
 
-  leg "out":  heading 45 deg,  for leg_time  (away from the left wall)
-  yaw +90 deg (towards the wall)
-  leg "in":   heading 135 deg, for leg_time  (back towards the wall)
-  yaw -90 deg
+  leg "out":  heading leg_angle (45 deg by default),  for leg_time  (away from the left wall)
+  yaw +(180 - 2 leg_angle) deg (towards the wall)
+  leg "in":   heading 180 - leg_angle, for leg_time  (back towards the wall)
+  yaw -(180 - 2 leg_angle) deg
   ... repeat for `legs` legs, then stop.
 
 That is the run with yaw:=true. By default (yaw:=false) the robot follows the
@@ -128,6 +128,8 @@ class ZigZag(Node):
         # --- settings, from the yaml's zigzag_driver: section ---
         self.n_legs = int(cfg['legs'])
         self.leg_time = float(cfg['leg_time'])
+        # leg direction from the pool x axis: "out" legs at +leg_angle, "in" legs at 180 - leg_angle
+        self.leg_angle = math.radians(float(cfg.get('leg_angle', 45.0)))
         self.speed = float(cfg['speed'])
         self.accel = float(cfg['accel'])
         self.yaw_rate = math.radians(float(cfg['yaw_rate']))
@@ -264,14 +266,14 @@ class ZigZag(Node):
             self.get_logger().info(
                 f'{"yaw" if self.yaw else "no-yaw"} run, '
                 f'start at pool ({x:.2f}, {y:.2f}), heading {math.degrees(psi):.0f} deg; '
-                f'{self.n_legs} legs of {self.leg_time} s at {self.speed} m/s; '
+                f'{self.n_legs} legs of {self.leg_time} s at {self.speed} m/s, {math.degrees(self.leg_angle):g} deg from x; '
                 f'current +- {self.cur_std} m/s (tau {self.cur_tau} s), sway noise {self.sway_std} m/s, '
                 f'yaw noise {math.degrees(self.yaw_std):g} deg/s, pitch-roll noise {math.degrees(self.pitch_roll_std):g} deg')
             if self.yaw:
-                self.heading = math.radians(45) if math.cos(psi) > 0 else math.radians(135)
+                self.heading = self.leg_angle if math.cos(psi) > 0 else math.pi - self.leg_angle
             else:
                 self.hold = psi
-                self.heading = math.radians(45)
+                self.heading = self.leg_angle
             self.phase = 'leg'
             self.leg_start = now
             self.run_pub.publish(Bool(data=True))
@@ -304,7 +306,8 @@ class ZigZag(Node):
                     self.phase = 'done'
                     self.get_logger().info(f'{self.legs} legs done, stopping')
                     return
-                next_heading = self.heading + (math.radians(90) if out else -math.radians(90))
+                turn = math.pi - 2 * self.leg_angle     # from leg_angle to 180 - leg_angle and back
+                next_heading = self.heading + (turn if out else -turn)
                 if self.yaw:
                     self.target = next_heading
                     self.phase = 'turn'

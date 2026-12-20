@@ -17,7 +17,12 @@
     <z><xacro:noise_one stddev="${stddev}" bias="${bias}" drift="${drift}" drift_tau="${drift_tau}"/></z>
   </xacro:macro>
 
-  <xacro:macro name="mpu_imu" params="parent *origin name:=imu rate:=100
+  <!-- An IMU on Gazebo topic ${name}. The noise settings make it an MPU (the robot's) or,
+       with smaller values, the reference MTi. Gazebo's orientation output is the exact
+       pose; uwr_gazebo imu_emulator replaces it with one computed from this sensor's own
+       gyro and accelerometer, as the real chip does. mass: set it near 0 for an extra
+       sensor that must not change how the robot floats. -->
+  <xacro:macro name="mpu_imu" params="parent *origin name:=imu rate:=100 mass:=0.05
                                       gyro_std:=0.0012 accel_std:=0.006
                                       gyro_bias:=0 accel_bias:=0
                                       gyro_bias_drift:=0 accel_bias_drift:=0 bias_drift_tau:=0">
@@ -34,7 +39,7 @@
         </geometry>
         <material name="blue"/>
       </visual>
-      <xacro:box_inertia m="0.05" x="0.06" y="0.04" z="0.02"/>
+      <xacro:box_inertia m="${mass}" x="0.06" y="0.04" z="0.02"/>
     </link>
 
     <gazebo reference="${name}_link">

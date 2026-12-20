@@ -10,8 +10,8 @@ gate_reset_count (default: the EKF yaml's): rejections in a row before recovery;
 bag_dir (default kf_runs): folder the bag is recorded into.
 Ground truth: both are recorded, and the analysis scores against the one named by
 truth_topic in the EKF yaml (default /pose_gt_sonar, as in the real pool):
-  /pose_gt_sonar  the sonar ground truth: pool_reference, from the three extra Ping1Ds,
-                  independent of the EKF. It needs the heading within the reference
+  /pose_gt_sonar  the sonar ground truth: pool_reference, from the three extra Ping1Ds
+                  and the reference IMU (an MTi, /imu_ref/data), independent of the EKF. It needs the heading within the reference
                   sonars' half beam width (12.5 deg) of 0 / 90 / 180 / 270, so use /pose_gt_sim for zigzag_driver yaw:=true.
   /pose_gt_sim    Gazebo's true pose (from uwr_gazebo sim.launch.py)
 
@@ -26,6 +26,7 @@ Settings come from two files:
                                                         so they are set in one place for both
 """
 
+import math
 import os
 
 import yaml
@@ -53,13 +54,16 @@ def generate_launch_description():
     with open(params_file) as f:
         reset_count = yaml.safe_load(f)["/**"]["ros__parameters"]["gate_reset_count"]
 
-    # start pose, sonar range and beam width from the sim config (spawn is in the pool frame)
+    corner = float(sim["sonar_corner_angle"])
+    # start pose, sonar range, beam width and the corner sonars' direction from the sim config (spawn is in the pool frame)
     from_sim = {
         "init_x": float(sim["spawn"]["x"]),
         "init_y": float(sim["spawn"]["y"]),
         "init_psi": float(sim["spawn"]["yaw"]),
         "max_range": float(sim["sonar_max_range"]),
         "beam_half_angle": float(sim["sonar_half_angle"]),
+        # front, back, front left, front right, back left, back right (the order of range_topics)
+        "sonar_alpha": [0.0, math.pi, corner, -corner, math.pi - corner, corner - math.pi],
         "use_sim_time": True,
     }
     use_no_sideslip = ParameterValue(LaunchConfiguration("use_no_sideslip"), value_type=bool)
@@ -99,6 +103,7 @@ def generate_launch_description():
                     "/pose_gt_sonar",
                     "/pose_gt_sim",
                     "/imu/data",
+                    "/imu_ref/data",
                     "/tf",
                     "/tf_static",
                     "/run_in_progress",
