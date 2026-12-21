@@ -36,7 +36,7 @@ such as batch-sim's. A run is evaluated from motion start
 (ground-truth speed first above 0.05 m/s) to 2 s after the motion ends, and
 --min-moving applies to the length of the motion.
 
-Per run (position metrics once per frame; odom ones are named odom_* in the CSVs)
+Per run (pose metrics, heading included, once per frame; odom ones are named odom_* in the CSVs)
   RMSE x / y      position RMSE per axis (map: x across the pool, y along it), Eq. 7
   var x / y       variance of the error per axis [m^2]
   max x / y       largest absolute error per axis
@@ -46,11 +46,17 @@ Per run (position metrics once per frame; odom ones are named odom_* in the CSVs
                   those are scored (below 100 with the sonar ground truth, which has gaps)
   final           Euclidean error at the end of the window
   hdg RMSE        heading RMSE [deg]
-  N sonar         sonar updates the EKF used (/ekf_planar/sonar_diagnostics, used = 1)
+  hdg late        heading RMSE over the last --late s of the window (default 10) [deg]: whether the
+                  heading error stays bounded or keeps growing, which the whole-run RMSE averages away
+  N sonar       sonar updates the EKF used (/ekf_planar/sonar_diagnostics, used = 1)
   N imu           IMU samples in the window
   sonar %         N sonar / (N sonar + N imu)
   CE              correction efficiency: mean(RMSE x, RMSE y) / N sonar [m per update], Eq. 9
   bias ax / ay    mean levelled accel x / y over the still start [m/s^2] (the sim's IMU bias)
+Heading against Gazebo, per run when the ground truth is not /pose_gt_sim but the bag has it (the
+sonar ground truth's own heading error, ref hdg, adds to the hdg columns above; this leaves it out;
+the names start with gz_ in the CSVs)
+  hdg RMSE, hdg late   as above, against /pose_gt_sim
 Reference check, per run with both ground truths (the sonar one scored against Gazebo's,
 over the same window; the names start with ref_ in the CSVs)
   ref RMSE x / y / xy, ref hdg RMSE, ref RMSE z   as above
@@ -59,6 +65,16 @@ over the same window; the names start with ref_ in the CSVs)
 Per group (the runs given after one -g, or all bags without -g)
   mean across runs and its 95 % confidence interval, Student's t with M - 1
   degrees of freedom (Eq. 8); needs at least 2 runs.
+Paired, with two or more groups whose bags sit in seed folders (<seed>/ekf_sim_*/, as batch-sim
+and replay-ekf write them): every later group against the first, run by run with the same seed
+and run number. Per metric, over the M pairs:
+  first, other    the means of the paired runs only
+  other - first   mean of the per-pair differences, its 95 % CI (Student's t, M - 1 dof) and the
+                  paired t-test p; the disturbances both runs share cancel in the differences,
+                  so this is tighter than comparing the two group CIs
+  lower           in how many pairs the other group's value is the lower one
+With replay-ekf conditions from the same source batch, the ref rows must differ by 0: the
+same recorded reference.
 
 Every analysis saves everything in a new folder named after the time of the
 analysis, with one folder per group (named by its -g label; "runs" without -g):
@@ -68,6 +84,7 @@ analysis, with one folder per group (named by its -g label; "runs" without -g):
     paper/                           with --paper: the same, the axes and trajectories as IEEE PDFs
     <group>/runs.csv                 one row per run: bag, run, every metric, IMU bias
     <group>/summary.csv              one row per metric: mean and 95 % CI over the runs, and median, min, max
+    paired.csv                       the paired comparison, one row per group and metric
     <group>/<bag>_run<N>_trajectory.png  top-down: ground truth, EKF, and EKF stretches without sonar updates
     <group>/<bag>_run<N>_axes.png        x, y and heading over time: truth vs EKF, and the error with
                                          the EKF's own +-2 sigma (from the odom covariance)
@@ -105,6 +122,7 @@ DIAG = ('/ekf_planar/sonar_diagnostics', '/ekf_planar/sonar_diag')  # current na
 MOVING_SPEED = 0.05  # [m/s] ground-truth speed that counts as moving
 TAIL = 2.0  # [s] evaluated after the motion ends (bags without /run_in_progress)
 TRUTH_GAP = 0.2  # [s] EKF samples farther than this from any ground-truth sample are not scored
+LATE = 10.0  # [s] the late window, at the end of each run, of hdg late; set from --late in main()
 TELEPORT_SPEED = 1.5  # [m/s] a ground-truth jump faster than this is a reset, not motion after a gap
 SONAR_GAP = 0.5  # [s] trajectory plot: EKF stretches this long after the last used sonar update are highlighted
 TRUTH_COLOUR, EKF_COLOUR, NO_SONAR_COLOUR = '#2a78d6', '#eb6834', '#4a3aa7'
@@ -118,13 +136,24 @@ METRICS = [
     ('var_x', 'var x', '.4f'), ('var_y', 'var y', '.4f'),
     ('max_x', 'max x', '.3f'), ('max_y', 'max y', '.3f'), ('final', 'final', '.3f'),
     ('rmse_z', 'RMSE z', '.3f'), ('max_z', 'max z', '.3f'),
-    ('hdg_rmse', 'hdg RMSE', '.2f'), ('truth_pct', 'truth %', '.0f'),
+    ('hdg_rmse', 'hdg RMSE', '.2f'), ('hdg_late', 'hdg late', '.2f'), ('truth_pct', 'truth %', '.0f'),
     ('n_sonar', 'N sonar', '.0f'), ('n_imu', 'N imu', '.0f'), ('sonar_pct', 'sonar %', '.1f'),
     ('ce', 'CE', '.5f'),
 ]
-# the position metrics, repeated for the odom frame (keys odom_*)
-POSE_KEYS = ('rmse_x', 'rmse_y', 'rmse_xy', 'var_x', 'var_y', 'max_x', 'max_y', 'final', 'rmse_z', 'max_z')
+# the pose metrics, repeated for the odom frame (keys odom_*)
+POSE_KEYS = ('rmse_x', 'rmse_y', 'rmse_xy', 'var_x', 'var_y', 'max_x', 'max_y', 'final', 'rmse_z', 'max_z',
+             'hdg_rmse', 'hdg_late')
 ODOM_METRICS = [('odom_' + k, t, f) for k, t, f in METRICS if k in POSE_KEYS]
+# the heading against Gazebo's pose, when the ground truth is another one (keys gz_*)
+GZ_METRICS = [('gz_hdg_rmse', 'hdg RMSE', '.2f'), ('gz_hdg_late', 'hdg late', '.2f')]
+# the paired comparison: (key, title, format)
+PAIRED_METRICS = [
+    ('rmse_x', 'RMSE x', '.3f'), ('rmse_y', 'RMSE y', '.3f'), ('rmse_xy', 'RMSE xy', '.3f'),
+    ('final', 'final', '.3f'), ('rmse_z', 'RMSE z', '.3f'),
+    ('hdg_rmse', 'hdg RMSE', '.2f'), ('hdg_late', 'hdg late', '.2f'),
+    ('gz_hdg_rmse', 'gz hdg RMSE', '.2f'), ('gz_hdg_late', 'gz hdg late', '.2f'),
+    ('ref_rmse_xy', 'ref RMSE xy', '.3f'), ('ref_hdg_rmse', 'ref hdg', '.2f'),
+]
 # the reference check: the sonar ground truth against Gazebo's
 REF_METRICS = [('ref_rmse_x', 'ref RMSE x', '.3f'), ('ref_rmse_y', 'ref RMSE y', '.3f'),
                ('ref_rmse_xy', 'ref RMSE xy', '.3f'), ('ref_hdg_rmse', 'ref hdg', '.2f'),
@@ -312,11 +341,13 @@ def score(est, truth, tm, tend, used_t):
     no_sonar = (last < 0) | (es[:, 0] - used_t[np.maximum(last, 0)] > SONAR_GAP) if len(used_t) else np.ones(len(es), bool)
     in_window = (truth[:, 0] >= tm) & (truth[:, 0] <= tend)
     sx, sy, sxy, sh = (v[covered] for v in (ex, ey, exy, eh))  # the scored samples
+    sh_late = eh[covered & (es[:, 0] >= tend - LATE)]
     return dict(rmse_x=np.sqrt(np.mean(sx ** 2)), rmse_y=np.sqrt(np.mean(sy ** 2)),
                 rmse_xy=np.sqrt(np.mean(sxy ** 2)),
                 var_x=np.var(sx), var_y=np.var(sy),
                 max_x=np.abs(sx).max(), max_y=np.abs(sy).max(), final=sxy[-1],
-                hdg_rmse=np.sqrt(np.mean(sh ** 2)), truth_pct=truth_pct,
+                hdg_rmse=np.sqrt(np.mean(sh ** 2)),
+                hdg_late=np.sqrt(np.mean(sh_late ** 2)) if len(sh_late) else np.nan, truth_pct=truth_pct,
                 rmse_z=np.sqrt(np.mean(ez_known ** 2)) if len(ez_known) else np.nan,
                 max_z=np.abs(ez_known).max() if len(ez_known) else np.nan,
                 gz=gz, ekf_z=es[:, 7], ez=ez, sig_z=es[:, 8],
@@ -330,6 +361,7 @@ def analyse_bag(path, min_moving, split=True):
     """Metrics for every run in one bag that is at least min_moving s long (a list of dicts)."""
     ekf, odom, truths, imu, diag, map_to_odom, signals, clock = read(path)
     name = os.path.basename(os.path.normpath(path))
+    seed = os.path.basename(os.path.dirname(os.path.normpath(path)))  # batch-sim / replay-ekf: <seed>/<bag>
     gt = truths[GT]
     if len(gt) == 0:
         print(f'{name}: no {GT}, skipped', file=sys.stderr)
@@ -394,7 +426,7 @@ def analyse_bag(path, min_moving, split=True):
         n_sonar = int((d[:, 2] > 0.5).sum())
         n_imu = int(((imu[:, 0] >= tm) & (imu[:, 0] <= tend)).sum())
         still = imu[(imu[:, 0] > t0 + 0.5) & (imu[:, 0] < tm - 0.2)]
-        r.update(bag=name, run=number, run_s=tend - tm,
+        r.update(bag=name, seed=seed, run=number, run_s=tend - tm,
                  n_sonar=n_sonar, n_imu=n_imu,
                  sonar_pct=100.0 * n_sonar / max(n_sonar + n_imu, 1),
                  bias_ax=still[:, 1].mean() if len(still) > 20 else float('nan'),
@@ -402,6 +434,13 @@ def analyse_bag(path, min_moving, split=True):
                  ce=0.5 * (r['rmse_x'] + r['rmse_y']) / n_sonar if n_sonar else float('nan'))
 
         r.update(reference_check(truths[SONAR_GT], truths[SIM_GT], tm, tend))
+
+        # the heading against Gazebo's pose, without the error of the chosen ground truth
+        gz = None
+        if GT != SIM_GT and len(truths[SIM_GT]):
+            sim = truths[SIM_GT]
+            gz = score(e, sim[(sim[:, 0] >= min(t0, tm)) & (sim[:, 0] < t1)], tm, tend, used_t)
+        r.update({key: gz[key[len('gz_'):]] if gz else float('nan') for key, _, _ in GZ_METRICS})
 
         r['odom'] = None
         if map_to_odom is not None:
@@ -453,6 +492,34 @@ def mean_ci(values):
     if len(v) < 2:
         return (v.mean() if len(v) else float('nan')), float('nan')
     return v.mean(), stats.t.ppf(0.975, len(v) - 1) * v.std(ddof=1) / math.sqrt(len(v))
+
+
+def paired(results, labels):
+    """Every later group against the first, run by run with the same seed folder and run number:
+    one dict per (group, metric). Empty with fewer than 2 groups or 2 pairs."""
+    if len(labels) < 2:
+        return []
+    by_key = {lbl: {(r['seed'], r['run']): r for l, r in results if l == lbl and r['seed'].isdigit()}
+              for lbl in labels}
+    first = labels[0]
+    rows = []
+    for other in labels[1:]:
+        keys = sorted(set(by_key[first]) & set(by_key[other]), key=lambda k: (int(k[0]), k[1]))
+        for key, title, fmt in PAIRED_METRICS:
+            a = np.array([by_key[first][k][key] for k in keys], dtype=float)
+            b = np.array([by_key[other][k][key] for k in keys], dtype=float)
+            ok = np.isfinite(a) & np.isfinite(b)
+            a, b = a[ok], b[ok]
+            if len(a) < 2:
+                continue
+            d = b - a
+            mean, half = mean_ci(d)
+            p = stats.ttest_rel(b, a).pvalue if np.any(d != d[0]) else (1.0 if d[0] == 0 else 0.0)
+            rows.append(dict(first=first, other=other, metric=key, title=title, fmt=fmt, pairs=len(d),
+                             unpaired=len(by_key[first]) + len(by_key[other]) - 2 * len(keys),
+                             mean_first=a.mean(), mean_other=b.mean(), diff=mean, ci_half=half,
+                             ci_lo=mean - half, ci_hi=mean + half, p=p, lower=int((d < 0).sum())))
+    return rows
 
 
 def plot_axes(r, label, path, frame):
@@ -559,7 +626,8 @@ class Tee:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    global GT, LATE
+    parser =argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('bags', nargs='*', help='bag folders, all in one group')
     parser.add_argument('-g', '--group', nargs='+', action='append', default=[], metavar=('LABEL', 'BAG'),
                         help='a labelled group of bags (the trials of one setting); repeatable')
@@ -576,9 +644,11 @@ def main():
                              '(default: ekf_sim_7sonar.yaml)')
     parser.add_argument('--truth-topic', metavar='TOPIC',
                         help=f'ground truth to score against, instead of the yaml\'s: {SONAR_GT} or {SIM_GT}')
+    parser.add_argument('--late', type=float, default=LATE, metavar='S',
+                        help=f'hdg late: the heading RMSE over the last S seconds of each run (default {LATE:g})')
     args = parser.parse_args()
-    global GT
-    GT = args.truth_topic or default_truth(args.params)
+    GT =args.truth_topic or default_truth(args.params)
+    LATE = args.late
     if GT not in (SONAR_GT, SIM_GT):
         parser.error(f'the ground truth must be {SONAR_GT} or {SIM_GT}, not {GT}')
 
@@ -607,7 +677,10 @@ def analyse(args, parser):
     print(f'ground truth: {GT}\n')
     has_odom = any(r['odom'] for _, r in results)
     has_ref = any(not math.isnan(r['ref_rmse_xy']) for _, r in results)
-    tables = ([('map frame', METRICS)] + ([('odom frame', ODOM_METRICS)] if has_odom else [])
+    has_gz = any(not math.isnan(r['gz_hdg_rmse']) for _, r in results)
+    gz_name = f'heading vs {SIM_GT}'
+    tables = ([(f'map frame vs {GT}', METRICS)] + ([(f'odom frame vs {GT}', ODOM_METRICS)] if has_odom else [])
+              + ([(gz_name, GZ_METRICS)] if has_gz else [])
               + ([(f'reference check ({SONAR_GT} vs {SIM_GT})', REF_METRICS)] if has_ref else []))
 
     # ---- per group: mean ± 95 % CI (also for the summary CSV) ----
@@ -630,7 +703,7 @@ def analyse(args, parser):
         _, r = results[0]
         print(f"{r['bag']} run {r['run']}: {r['run_s']:.1f} s evaluated")
         units = dict(rmse_x='m', rmse_y='m', rmse_xy='m', var_x='m^2', var_y='m^2', max_x='m', max_y='m',
-                     final='m', hdg_rmse='deg', ce='m per sonar update', truth_pct='% of EKF samples scored', sonar_pct='% of measurements')
+                     final='m', hdg_rmse='deg', hdg_late=f'deg, last {LATE:g} s', ce='m per sonar update', truth_pct='% of EKF samples scored', sonar_pct='% of measurements')
         if has_odom:
             print(f"  {'':<10}{'map':>12}{'odom':>12}")
         for key, title, fmt in METRICS:
@@ -639,6 +712,10 @@ def analyse(args, parser):
                 odom = f"{r['odom_' + key]:>12{fmt}}" if key in POSE_KEYS else ' ' * 12
             print(f'  {title:<10}{r[key]:>12{fmt}}{odom}  {units.get(key, "")}')
         print(f"  {'IMU bias':<10}  ax {r['bias_ax']:+.4f}  ay {r['bias_ay']:+.4f}  m/s^2 (mean over the still start)")
+        if has_gz:
+            print(f'  {gz_name}:')
+            for key, title, fmt in GZ_METRICS:
+                print(f"  {title:<12}{r[key]:>10{fmt}}  deg" + (f', last {LATE:g} s' if key.endswith('late') else ''))
         if has_ref:
             print(f'  reference check ({SONAR_GT} vs {SIM_GT}):')
             for key, title, fmt in REF_METRICS:
@@ -653,7 +730,8 @@ def analyse(args, parser):
                 print(f"{label:<{gw}}{r['bag']:<36}{r['run']:>4}{r['run_s']:>9.1f}"
                       + ''.join(f'{r[k]:>12{f}}' for k, _, f in metrics))
             print()
-        print('(m, deg; CE in m per sonar update; still-start accel bias per run is in the runs CSV)')
+        print(f'(m, deg; hdg late over the last {LATE:g} s of each run; CE in m per sonar update; '
+              'still-start accel bias per run is in the runs CSV)')
 
         # ---- per group ----
         titles = [lbl + f" (M={sum(l == lbl for l, _ in results)})" for lbl in labels]
@@ -667,13 +745,36 @@ def analyse(args, parser):
         if any(sum(l == lbl for l, _ in results) < 2 for lbl in labels):
             print('(no CI for a group with fewer than 2 runs)')
 
+    # ---- paired: every later group against the first, by seed ----
+    pairs = paired(results, labels)
+    for other in labels[1:]:
+        rows_o = [row for row in pairs if row['other'] == other]
+        if not rows_o:
+            continue
+        first = rows_o[0]['first']
+        print(f"\npaired by seed: {other} - {first} (M={max(row['pairs'] for row in rows_o)} pairs"
+              + (f", {rows_o[0]['unpaired']} runs without a partner" if rows_o[0]['unpaired'] else '') + ')')
+        cells = [(f"{row['mean_first']:{row['fmt']}}", f"{row['mean_other']:{row['fmt']}}",
+                  f"{row['diff']:+{row['fmt']}} ± {row['ci_half']:{row['fmt']}} "
+                  f"[{row['ci_lo']:+{row['fmt']}}, {row['ci_hi']:+{row['fmt']}}]") for row in rows_o]
+        w = [max(len(first), max(len(c[0]) for c in cells)) + 2, max(len(other), max(len(c[1]) for c in cells)) + 2,
+             max(len('other - first'), max(len(c[2]) for c in cells)) + 2]
+        print(f"{'':<12}{first:>{w[0]}}{other:>{w[1]}}{'other - first':>{w[2]}}{'p':>9}{'lower':>9}")
+        for row, c in zip(rows_o, cells):
+            print(f"{row['title']:<12}{c[0]:>{w[0]}}{c[1]:>{w[1]}}{c[2]:>{w[2]}}{row['p']:>9.3g}"
+                  f"{row['lower']:>5}/{row['pairs']:<3}")
+    if pairs:
+        print(f'(other - first: mean per-pair difference, 95 % CI; p: paired t-test; '
+              f'lower: pairs where the other group is lower; gz: heading vs {SIM_GT}; '
+              f'ref: {SONAR_GT} vs {SIM_GT}; the rest vs {GT})')
+
     # ---- outputs, always: kf_runs/analysis/<time of the analysis>/ ----
     root = os.environ.get('PIXI_PROJECT_ROOT', os.getcwd())
     out_dir = os.path.join(root, 'kf_runs', 'analysis', time.strftime('%Y_%m_%d_%H_%M_%S'))
     group_dirs = {lbl: os.path.join(out_dir, re.sub(r'[^A-Za-z0-9_.-]+', '_', lbl)) for lbl in labels}  # label as a safe folder name
 
     # per group: runs.csv, summary.csv
-    run_keys = ['bag', 'run', 'run_s'] + [k for _, metrics in tables for k, _, _ in metrics] + ['bias_ax', 'bias_ay']
+    run_keys = ['bag', 'seed', 'run', 'run_s'] + [k for _, metrics in tables for k, _, _ in metrics] + ['bias_ax', 'bias_ay']
     for lbl, group_dir in group_dirs.items():
         os.makedirs(group_dir, exist_ok=True)
         with open(os.path.join(group_dir, 'runs.csv'), 'w', newline='') as f:
@@ -688,6 +789,14 @@ def analyse(args, parser):
             for row in summary:
                 if row['group'] == lbl:
                     w.writerow({key: row[key] for key in w.fieldnames})
+
+    if pairs:
+        with open(os.path.join(out_dir, 'paired.csv'), 'w', newline='') as f:
+            fields = ['first', 'other', 'metric', 'pairs', 'mean_first', 'mean_other', 'diff', 'ci_half',
+                      'ci_lo', 'ci_hi', 'p', 'lower']
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
+            w.writeheader()
+            w.writerows(pairs)
 
     # per frame: the run's metrics and samples as seen in that frame
     views = {'map': [(label, r) for label, r in results]}
@@ -743,6 +852,7 @@ def analyse(args, parser):
     print(f"\nsaved in {out_dir}/: errors.png, and per group ({', '.join(os.path.basename(d) + '/' for d in group_dirs.values())}) "
           f"runs.csv, summary.csv and each run's _trajectory.png / _axes.png"
           + (', and the odom-frame plots (*_odom.png)' if has_odom else '')
+          + (', paired.csv' if pairs else '')
           + '; this output is in report.txt')
     return out_dir
 

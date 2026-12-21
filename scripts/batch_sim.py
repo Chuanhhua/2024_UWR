@@ -27,7 +27,7 @@ The other settings come from uwr_gazebo config/gazebo_7sonar.yaml and the EKF's
 yaml. Do not change them (or the code) while a batch, or a set of conditions to
 be compared, is running.
 
-Output, in kf_runs/batch/<name>_<date>/:
+Output, in kf_runs/batch_rosbags/<name>_<date>/:
   <seed>/ekf_sim_*/   the bag of that run
   <seed>/*.log        what the sim, EKF and driver printed
   manifest.csv        seed, bag, status and notes per run; the settings are in batch.txt
@@ -221,7 +221,7 @@ def main():
     if args.dead_reckoning:
         args.ekf.append('use_sonar:=false')
 
-    batch = os.path.join(ROOT, 'kf_runs', 'batch', f"{args.name}_{time.strftime('%Y_%m_%d_%H_%M_%S')}")
+    batch = os.path.join(ROOT, 'kf_runs', 'batch_rosbags', f"{args.name}_{time.strftime('%Y_%m_%d_%H_%M_%S')}")
     os.makedirs(batch)
     commit = git_state()
     with open(os.path.join(batch, 'batch.txt'), 'w') as f:
@@ -279,7 +279,7 @@ def main():
     code = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'analyze_ekf.py'),
                            '--one-run-per-bag', *truth, '-g', args.name, *good]).returncode
     print(f'\nTo compare conditions in one report:\n  pixi run analyze-ekf {" ".join(['--one-run-per-bag', *truth])} '
-          f'-g {args.name} {os.path.relpath(batch, ROOT)}/*/ekf_sim_* -g OTHER kf_runs/batch/OTHER_*/*/ekf_sim_*')
+          f'-g {args.name} {os.path.relpath(batch, ROOT)}/*/ekf_sim_* -g OTHER kf_runs/batch_rosbags/OTHER_*/*/ekf_sim_*')
     sys.exit(code)
 
 
