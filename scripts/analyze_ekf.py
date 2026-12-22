@@ -85,8 +85,8 @@ analysis, with one folder per group (named by its -g label; "runs" without -g):
     <group>/runs.csv                 one row per run: bag, run, every metric, IMU bias
     <group>/summary.csv              one row per metric: mean and 95 % CI over the runs, and median, min, max
     paired.csv                       the paired comparison, one row per group and metric
-    <group>/<bag>_run<N>_trajectory.png  top-down: ground truth, EKF, and EKF stretches without sonar updates
-    <group>/<bag>_run<N>_axes.png        x, y and heading over time: truth vs EKF, and the error with
+    <group>/[seed<S>_]<bag>_run<N>_trajectory.png  top-down: ground truth, EKF, and EKF stretches without sonar updates
+    <group>/[seed<S>_]<bag>_run<N>_axes.png        x, y and heading over time: truth vs EKF, and the error with
                                          the EKF's own +-2 sigma (from the odom covariance)
     errors_odom.png, and _trajectory_odom.png / _axes_odom.png per run: the same in the odom frame
 
@@ -810,7 +810,9 @@ def analyse(args, parser):
         suffix = '' if frame == 'map' else '_' + frame
         # per run, in its group folder: trajectory and per-axis plots
         for label, r in runs:
-            base = os.path.join(group_dirs[label], f"{r['bag']}_run{r['run']}")
+            # batch-sim / replay-ekf bags of one second share a name: put the seed first
+            seed = f"seed{r['seed']}_" if str(r.get('seed', '')).isdigit() else ''
+            base = os.path.join(group_dirs[label], f"{seed}{r['bag']}_run{r['run']}")
             plot_trajectory(r, label, f'{base}_trajectory{suffix}.png', args.pool, frame)
             plot_axes(r, label, f'{base}_axes{suffix}.png', frame)
 

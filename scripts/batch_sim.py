@@ -52,10 +52,14 @@ import tempfile
 import threading
 import time
 
+import yaml
+
 ROOT = os.environ.get('PIXI_PROJECT_ROOT', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIRST_DOMAIN = 78       # ROS_DOMAIN_ID of the first job; job j gets FIRST_DOMAIN + j
 READY_TIMEOUT = 120     # [s] for the sim, and then for the EKF's bias measurement
 DRIVER_TIMEOUT = 300    # [s] for the whole zig-zag run
+ATTEMPTS = 2            # tries per seed: a run whose bag misses a needed topic is run again
+NEEDED = ('/clock', '/imu/data', '/pose_gt_sim', '/pose_gt_sonar', '/run_in_progress')  # topics every bag must hold
 TAIL_WAIT = 8           # [s] recorded after the driver stops (the analysis uses 2 s of sim time)
 
 
@@ -183,6 +187,13 @@ def one_run(folder, seed, ekf_args, driver_args, env):
             and os.path.exists(os.path.join(folder, d, 'metadata.yaml'))]
     if len(bags) != 1:
         raise RuntimeError('no closed bag')
+    # the recorder can start before it has found every publisher, and then never records them
+    with open(os.path.join(folder, bags[0], 'metadata.yaml')) as f:
+        info = yaml.safe_load(f)['rosbag2_bagfile_information']
+    counts = {t['topic_metadata']['name']: t['message_count'] for t in info['topics_with_message_count']}
+    missing = [topic for topic in NEEDED if not counts.get(topic)]
+    if missing:
+        raise RuntimeError(f'the bag misses {", ".join(missing)}')
     with open(logs['driver'], errors='replace') as f:
         driver_log = f.read()
     with open(logs['ekf'], errors='replace') as f:
@@ -239,11 +250,19 @@ def main():
         """One run on a free job; returns (manifest row, bag or None, wall time)."""
         env = free.get()
         began = time.time()
+        folder = os.path.join(batch, str(seed))
         try:
-            bag, notes = one_run(os.path.join(batch, str(seed)), seed, args.ekf, args.driver, env)
-            return [seed, os.path.relpath(bag, batch), 'ok', notes], bag, time.time() - began
-        except Exception as error:                   # one bad run must not end the batch
-            return [seed, '', 'FAILED', str(error)], None, time.time() - began
+            for attempt in range(1, ATTEMPTS + 1):
+                try:
+                    bag, notes = one_run(folder, seed, args.ekf, args.driver, env)
+                    if attempt > 1:
+                        notes = '; '.join(filter(None, [f'attempt {attempt}', notes]))
+                    return [seed, os.path.relpath(bag, batch), 'ok', notes], bag, time.time() - began
+                except Exception as error:           # one bad run must not end the batch
+                    if attempt == ATTEMPTS or stopping.is_set():
+                        return [seed, '', 'FAILED', str(error)], None, time.time() - began
+                    print(f'seed {seed}: {error}; running it again', flush=True)
+                    shutil.rmtree(folder, ignore_errors=True)
         finally:
             free.put(env)
 

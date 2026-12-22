@@ -29,8 +29,14 @@ IMU heading without knowing its position: each leg ramps up at accel, cruises
 at speed and ramps down to stop exactly at leg_time, all through the water. So
 the current changes where a leg ends, not how long it takes. The heading is
 held, and turns end, on the true heading (the real robot's IMU gives it that).
-The only use of the true position is a safety stop: the run ends if the robot
-gets within wall_margin of a wall.
+The true position is used only to keep the robot inside the test region:
+  - turn back: a leg is cut short, with the usual smooth stop, when it would
+    end within turn_margin of a wall or beyond turn_x_max from the left wall
+    (where the side sonars lose that wall), and the next leg starts. The
+    current, surge and sway noise move where a timed leg ends, so without this
+    some runs ended against the left wall, where the side sonars cannot measure
+    and the collision jolts the IMU.
+  - safety stop: the run ends if the robot gets within wall_margin of a wall.
 
 Gazebo's persistent wrenches add up, so each tick sends only the change in
 wrench; the stack is cleared while the robot is stopped between phases.
@@ -38,8 +44,8 @@ wrench; the stack is cleared while the robot is stopped between phases.
 Speed and yaw rate follow ramped profiles, and every leg ends in a smooth stop.
 Start the robot near the left wall. For yaw:=true, start it facing 45 deg: the
 first leg does not stop to turn onto its heading. In still water a leg covers
-speed * (leg_time - speed / accel) (2.75 m with the sim config, 1.9 m across and
-up the pool), so its 4 legs go ~7.8 m up the pool.
+speed * (leg_time - speed / accel) (3.0 m with the sim config: 2.8 m across and
+1.0 m up the pool at 20 deg), so its 4 legs go ~4.1 m up the pool.
 
 The run is signalled on /run_in_progress (std_msgs/Bool, latched): true when it
 starts, false when it ends (legs done, wall stop or Ctrl+C). analyze-ekf
@@ -58,6 +64,11 @@ Sway noise (sway_noise, sway_noise_tau): a random sideways water velocity in
 the robot's frame, added to the current. It wanders smoothly (an
 Ornstein-Uhlenbeck process: std sway_noise, correlation time sway_noise_tau),
 like turbulence or a tether tugging, and the driver does not correct it.
+
+Surge noise (surge_noise, surge_noise_tau): the same along the robot's forward
+axis. The driver holds the speed through the water, so it changes the speed
+over the ground. With sway noise of the same std and tau, the two make
+turbulence with no preferred direction.
 
 Yaw noise (yaw_noise, yaw_noise_tau): the same for the heading, a random water
 rotation rate (std yaw_noise, correlation time yaw_noise_tau) that turns the
@@ -135,11 +146,15 @@ class ZigZag(Node):
         self.yaw_rate = math.radians(float(cfg['yaw_rate']))
         self.yaw_accel = math.radians(float(cfg['yaw_accel']))
         self.wall_margin = float(cfg['wall_margin'])
+        self.turn_margin = float(cfg.get('turn_margin', 0.0))      # 0 = off
+        self.turn_x_max = float(cfg.get('turn_x_max', float('inf')))
+        self.leg_end = None               # time the current leg ends: leg_start + leg_time, or earlier on a turn back
         self.pool = (float(cfg['pool_width']), float(cfg['pool_length']))
         self.mass, self.drag, self.yaw_drag = float(cfg['mass']), float(cfg['drag']), float(cfg['yaw_drag'])
         self.kv, self.kw = float(cfg['kv']), float(cfg['kw'])
         self.cur_std, self.cur_tau = float(cfg['current_noise']), float(cfg['current_noise_tau'])
         self.sway_std, self.sway_tau = float(cfg['sway_noise']), float(cfg['sway_noise_tau'])
+        self.surge_std, self.surge_tau = float(cfg.get('surge_noise', 0.0)), float(cfg.get('surge_noise_tau', 2.0))
         self.yaw_std = math.radians(float(cfg['yaw_noise']))
         self.yaw_tau = float(cfg['yaw_noise_tau'])
         self.pitch_roll_std = math.radians(float(cfg['pitch_roll_noise']))
@@ -149,11 +164,13 @@ class ZigZag(Node):
         self.pitch_roll_rng = random.Random(seed + 2)  # apart, like yaw_rng
         self.rng = random.Random(seed)   # for the current and sway noise
         self.yaw_rng = random.Random(seed + 1)   # apart, so those two repeat with or without yaw noise
+        self.surge_rng = random.Random(seed + 3)  # apart, so the current and sway repeat with or without surge noise
 
         # --- run state, not from the yaml: starts here and changes during the run ---
         self.cur_noise = [0.0, 0.0]       # random current, pool frame
         self.sway = 0.0                   # sideways noise velocity, body frame (+ = left)
-        self.current = (0.0, 0.0)         # current + sway noise, pool frame
+        self.surge = 0.0                  # forward noise velocity, body frame (+ = forward)
+        self.current = (0.0, 0.0)         # current + sway and surge noise, pool frame
         self.yaw_water = 0.0              # yaw noise: rotation rate of the water [rad/s]
         self.pitch_roll = [0.0, 0.0]      # pitch-roll noise: roll, pitch the water pushes towards [rad]
         self.pose = None                  # (t, x, y, psi) in the pool frame
@@ -233,7 +250,7 @@ class ZigZag(Node):
         self.push(fu, fv, tz)
 
     def update_water(self, dt, psi):
-        """Advance the random current, sway, yaw and pitch-roll noise (zero-mean Ornstein-Uhlenbeck)."""
+        """Advance the random current, sway, surge, yaw and pitch-roll noise (zero-mean Ornstein-Uhlenbeck)."""
         if self.pitch_roll_std > 0.0:
             a = math.exp(-dt / self.pitch_roll_tau)
             for i in range(2):
@@ -249,8 +266,12 @@ class ZigZag(Node):
         if self.sway_std > 0.0:
             a = math.exp(-dt / self.sway_tau)
             self.sway = a * self.sway + self.sway_std * math.sqrt(1 - a * a) * self.rng.gauss(0.0, 1.0)
-        self.current = (self.cur_noise[0] - math.sin(psi) * self.sway,
-                        self.cur_noise[1] + math.cos(psi) * self.sway)
+        if self.surge_std > 0.0:
+            a = math.exp(-dt / self.surge_tau)
+            self.surge = a * self.surge + self.surge_std * math.sqrt(1 - a * a) * self.surge_rng.gauss(0.0, 1.0)
+        c, s = math.cos(psi), math.sin(psi)
+        self.current = (self.cur_noise[0] + c * self.surge - s * self.sway,
+                        self.cur_noise[1] + s * self.surge + c * self.sway)
 
     def step(self):
         """One 50 Hz tick: update the water, check the walls and run the leg / turn phase."""
@@ -267,7 +288,7 @@ class ZigZag(Node):
                 f'{"yaw" if self.yaw else "no-yaw"} run, '
                 f'start at pool ({x:.2f}, {y:.2f}), heading {math.degrees(psi):.0f} deg; '
                 f'{self.n_legs} legs of {self.leg_time} s at {self.speed} m/s, {math.degrees(self.leg_angle):g} deg from x; '
-                f'current +- {self.cur_std} m/s (tau {self.cur_tau} s), sway noise {self.sway_std} m/s, '
+                f'current +- {self.cur_std} m/s (tau {self.cur_tau} s), sway noise {self.sway_std} m/s, surge noise {self.surge_std} m/s, '
                 f'yaw noise {math.degrees(self.yaw_std):g} deg/s, pitch-roll noise {math.degrees(self.pitch_roll_std):g} deg')
             if self.yaw:
                 self.heading = self.leg_angle if math.cos(psi) > 0 else math.pi - self.leg_angle
@@ -275,7 +296,7 @@ class ZigZag(Node):
                 self.hold = psi
                 self.heading = self.leg_angle
             self.phase = 'leg'
-            self.leg_start = now
+            self.leg_start, self.leg_end = now, now + self.leg_time
             self.run_pub.publish(Bool(data=True))
 
         # safety stop: the only use of the true position
@@ -287,9 +308,18 @@ class ZigZag(Node):
 
         if self.phase == 'leg':
             out = math.cos(self.heading) > 0          # moving away from the left wall
-            elapsed = now - self.leg_start
-            # trapezoid in time: ramp up, cruise, ramp down to 0 at leg_time
-            v_new = max(0.0, min(self.speed, self.v + self.accel * dt, self.accel * (self.leg_time - elapsed)))
+            # turn back: where would the robot stop if it started ramping down now?
+            stop = self.v * self.v / (2.0 * self.accel)
+            sx, sy = x + stop * math.cos(self.heading), y + stop * math.sin(self.heading)
+            ch, sh = math.cos(self.heading), math.sin(self.heading)
+            ahead = min(sx if ch < 0 else self.pool[0] - sx,  # the walls the leg heads towards
+                        sy if sh < 0 else self.pool[1] - sy)
+            if self.turn_margin > 0.0 and self.leg_end - now > self.v / self.accel + dt and (
+                    ahead < self.turn_margin or (ch > 0 and sx > self.turn_x_max)):
+                self.leg_end = now + self.v / self.accel
+                self.get_logger().info(f'turning back at pool ({x:.2f}, {y:.2f}): the leg would end at ({sx:.2f}, {sy:.2f})')
+            # trapezoid in time: ramp up, cruise, ramp down to 0 at leg_end
+            v_new = max(0.0, min(self.speed, self.v + self.accel * dt, self.accel * (self.leg_end - now)))
             a_d = (v_new - self.v) / dt
             self.v = v_new
             face = self.heading if self.yaw else self.hold
@@ -297,7 +327,7 @@ class ZigZag(Node):
             rel = 0.0 if self.yaw else wrap(self.heading - psi)     # leg direction in the body frame
             c, s = math.cos(rel), math.sin(rel)
             self.control(c * self.v, c * a_d, s * self.v, s * a_d, r_d)
-            if elapsed >= self.leg_time:
+            if now >= self.leg_end:
                 self.legs += 1
                 self.v = 0.0
                 self.reset_wrench()
@@ -313,7 +343,7 @@ class ZigZag(Node):
                     self.phase = 'turn'
                 else:                       # no turn: straight into the next leg
                     self.heading = wrap(next_heading)
-                    self.leg_start = now
+                    self.leg_start, self.leg_end = now, now + self.leg_time
 
         elif self.phase == 'turn':
             err = wrap(self.target - psi)
@@ -324,7 +354,7 @@ class ZigZag(Node):
                 self.reset_wrench()
                 self.heading = wrap(self.target)
                 self.phase = 'leg'
-                self.leg_start = now
+                self.leg_start, self.leg_end = now, now + self.leg_time
 
 
 def main():

@@ -57,16 +57,18 @@ imu_emulators:
 
 zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its only ROS parameter of its own is yaw)
   legs: 4                          # number of legs, alternating leg_angle / 180 - leg_angle, with a turn between them if run with yaw:=true
-  leg_time: 7.0                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 2.25 m
-  leg_angle: 30.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
-                                   # leg * sin(leg_angle) up the pool and leg * cos(leg_angle) across: 2.25 m legs at 30 deg
-                                   # span x 1.0 - 3.0 m and end ~5 m from the back wall, inside what the EKF's 6 m sonars cover
-                                   # (x within ~4 m of the left wall, y within ~6 m of the back wall); outside it the EKF diverges
+  leg_time: 8.5                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.0 m (was 7.0: 2.25 m)
+  leg_angle: 20.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
+                                   # leg * sin(leg_angle) up the pool and leg * cos(leg_angle) across: 3.0 m legs at 20 deg (was 30)
+                                   # span x 1.0 - 3.8 m and end ~4.6 m from the back wall, inside what the EKF's 6 m sonars cover
+                                   # (x within ~4.2 m of the left wall, y within ~6 m of the back wall); outside it the EKF diverges
   speed: 0.5                       # speed along the leg, through the water [m/s]
   accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
   yaw_rate: 45.0                   # turn rate [deg/s]
   yaw_accel: 60.0                  # turn rate ramp [deg/s^2]
   wall_margin: 0.1                 # safety stop: end the run when the robot centre is this close to a wall [m]
+  turn_margin: 0.8                 # turn back: cut a leg short (smooth stop, then the next leg) when it would end this close to a wall [m] (0 = off)
+  turn_x_max: 4.0                  # turn back too when an outward leg would end farther than this from the left wall [m], where the side sonars lose it
   pool_width: 15.0                 # pool size across, for the safety stop [m] (match the Gazebo world)
   pool_length: 25.0                # pool size along, for the safety stop [m] (match the Gazebo world)
   mass: 2.9                        # feed-forward robot mass [kg] (match uwr_7sonar.urdf.xacro)
@@ -76,6 +78,8 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   kw: 2.0                          # yaw-rate feedback gain [N m per rad/s]
   sway_noise: 0.05                 # disturbance: random sideways water velocity, std [m/s] (0 = off), turbulence / tether tugs
   sway_noise_tau: 2.0              # how slowly that sideways velocity wanders [s]
+  surge_noise: 0.05                # disturbance: random forward water velocity, std [m/s] (0 = off); with sway_noise, turbulence with no preferred direction
+  surge_noise_tau: 2.0             # how slowly that forward velocity wanders [s]
   yaw_noise: 20.0                  # disturbance: random water rotation rate, std [deg/s] (0 = off); at 20 the heading wanders ~12 deg std (the sonar ground truth drops out past 12.5 deg, ref_sonar_half_angle)
   yaw_noise_tau: 1.0               # how slowly that rotation wanders [s]
   pitch_roll_noise: 5.0            # disturbance: random roll and pitch, std of each [deg] (0 = off)
@@ -83,7 +87,7 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   pitch_roll_stiffness: 2.85       # torque that tilts the robot by 1 rad against its buoyancy [N m] (measured in the sim; match uwr_7sonar.urdf.xacro)
   current_noise: 0.05              # disturbance: random water current, std per pool axis [m/s] (0 = off), zero mean, both ways
   current_noise_tau: 20.0          # how slowly the current wanders [s] (much slower than the sway noise)
-  seed: 0                          # random seed for sway_noise, yaw_noise, pitch_roll_noise and current_noise, so a noisy run can be repeated
+  seed: 0                          # random seed for sway_noise, surge_noise, yaw_noise, pitch_roll_noise and current_noise, so a noisy run can be repeated
 
 bridge:                            # ROS-Gazebo bridge (parameter_bridge format; sim.launch.py writes it to a temp file): every topic crossing
   - ros_topic_name: /clock
