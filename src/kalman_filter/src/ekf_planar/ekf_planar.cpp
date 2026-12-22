@@ -325,12 +325,18 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
   double h;
   Row H;
   const SonarResult result = sonar_model(x_, sonar, h, &H);
-  if (result != SonarResult::Used)
+  // A reading outside the sonar's limits is unusable
+  const bool in_range = range >= ekf_params_.min_range && range <= ekf_params_.max_range;
+  // The filter predicts the wall out of range, but the sonar hears it: the filter, not the
+  // sonar, may be off (a lost estimate that has drifted too far from the wall). Go on to the
+  // gate, so a consistent run of such readings counts towards recovery; skipping them
+  // would leave a lost filter lost for good.
+  const bool predicted_out = result == SonarResult::OutOfRange && in_range;
+  if (result != SonarResult::Used && !predicted_out)
   {
     return result;
   }
-  // A reading outside the sonar's limits is unusable
-  if (range < ekf_params_.min_range || range > ekf_params_.max_range)
+  if (!in_range)
   {
     return SonarResult::OutOfRange;
   }

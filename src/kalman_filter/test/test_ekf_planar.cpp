@@ -375,6 +375,30 @@ TEST(EkfPlanarRecovery, RecoversFromConfidentWrongPosition)
     EXPECT_NEAR(ekf.state()(EkfPlanar::PX), 1.0, 0.02);
 }
 
+// The filter has drifted so far that it predicts the wall out of the sonar's range, while
+// the sonar still hears it. Those readings must still count towards recovery; skipping them
+// as out of range would leave the filter lost for good.
+TEST(EkfPlanarRecovery, RecoversWhenItPredictsTheWallOutOfRange)
+{
+    EkfPlanar::Params p = pool_params();
+    p.walls = {{0, 1, 0}};  // near end only: the back sonar measures y
+    p.max_range = 6.0;
+    EkfPlanar ekf(p), truth_model(p);
+    const EkfPlanar::State truth = make_state(2.0, 5.0, 90 * kDeg);
+
+    ekf.init(make_state(2.0, 7.0, 90 * kDeg), EkfPlanar::Cov::Identity() * 1e-4);  // 2 m off, sure of it
+    double h_wrong;
+    ASSERT_EQ(ekf.sonar_model(ekf.state(), BACK, h_wrong), EkfPlanar::SonarResult::OutOfRange);
+
+    double h;
+    ASSERT_EQ(truth_model.sonar_model(truth, BACK, h), EkfPlanar::SonarResult::Used);
+    for (int i = 1; i < p.gate_reset_count; ++i)
+        ASSERT_EQ(ekf.update_sonar(BACK, h), EkfPlanar::SonarResult::Gated) << "reading " << i;
+    EXPECT_EQ(ekf.update_sonar(BACK, h), EkfPlanar::SonarResult::Recovered);
+    for (int i = 0; i < 5; ++i) EXPECT_EQ(ekf.update_sonar(BACK, h), EkfPlanar::SonarResult::Used);
+    EXPECT_NEAR(ekf.state()(EkfPlanar::PY), 5.0, 0.02);
+}
+
 // A side wall says nothing about y, so recovering on it must not make the filter doubt y.
 TEST(EkfPlanarRecovery, SideWallRecoveryLeavesTheAlongWallEstimateAlone)
 {
