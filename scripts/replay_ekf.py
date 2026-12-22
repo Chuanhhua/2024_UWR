@@ -29,13 +29,13 @@ seed in other conditions.
   --rate R       playback speed (default 1, as recorded). Faster is quicker but can drop messages:
                  check N imu / N sonar in runs.csv against a rate 1 replay
   -j, --jobs N   replays at a time, each in its own ROS domain (98, 99, ...)
-  --truth-topic  ground truth the analysis scores against (default: the EKF yaml's)
 
 Output, in kf_runs/replay_rosbags/<name>_<date>/:
   <seed>/ekf_sim_*/   the new bag
   <seed>/*.log        what the EKF launch and the player printed
   manifest.csv        seed, source bag, new bag, status and notes; batch.txt has the command and commit
-and the analysis of all good replays in kf_runs/analysis/<date>/.
+Nothing is analysed: at the end the analyze-ekf command that compares this condition with
+another one, paired by seed, is printed.
 """
 import argparse
 import concurrent.futures
@@ -46,7 +46,6 @@ import queue
 import re
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -172,8 +171,6 @@ def main():
                         help='IMU only: the EKF ignores the horizontal sonars (--ekf use_sonar:=false)')
     parser.add_argument('--rate', type=float, default=1.0, help='playback speed (default 1)')
     parser.add_argument('-j', '--jobs', type=int, default=1, help='replays at the same time (default 1)')
-    parser.add_argument('--truth-topic', choices=['/pose_gt_sonar', '/pose_gt_sim'],
-                        help="ground truth for the analysis (default: the EKF yaml's truth_topic)")
     args = parser.parse_args()
     if not 1 <= args.jobs <= 20:
         parser.error('--jobs must be 1 to 20')
@@ -251,14 +248,10 @@ def main():
     if not good:
         sys.exit(f'every replay failed; see the logs in {out}')
     good = [good[seed] for seed in seeds if seed in good]
-    print(f'\n{len(good)} of {len(seeds)} bags replayed; analysing\n', flush=True)
-    truth = ['--truth-topic', args.truth_topic] if args.truth_topic else []
-    code = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'analyze_ekf.py'),
-                           '--one-run-per-bag', *truth, '-g', args.name, *good]).returncode
-    print(f'\nTo compare conditions, paired by seed, in one report:\n  pixi run analyze-ekf '
-          f'{" ".join(["--one-run-per-bag", *truth])} -g {args.name} {os.path.relpath(out, ROOT)}/*/ekf_sim_* '
-          f'-g OTHER kf_runs/replay_rosbags/OTHER_*/*/ekf_sim_*')
-    sys.exit(code)
+    print(f'\n{len(good)} of {len(seeds)} bags replayed into {os.path.relpath(out, ROOT)}\n'
+          f'Compare with another replay of the same source, paired by seed (the baseline group first):\n'
+          f'  pixi run analyze-ekf --one-run-per-bag -g BASELINE kf_runs/replay_rosbags/BASELINE_*/*/ekf_sim_* '
+          f'-g {args.name} {os.path.relpath(out, ROOT)}/*/ekf_sim_*')
 
 
 if __name__ == '__main__':

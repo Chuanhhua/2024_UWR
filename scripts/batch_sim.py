@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run the zig-zag sim many times, each with its own random seed, and analyse the runs.
+"""Run the zig-zag sim many times, each with its own random seed, and record each run's bag.
 
   pixi run batch-sim --name baseline -n 30 --jobs 2
-  pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true --truth-topic /pose_gt_sim
+  pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true
   pixi run batch-sim --name no_recovery -n 30 --ekf gate_reset_count:=0
   pixi run batch-sim --name dead_reckoning -n 30 --dead-reckoning
 
@@ -17,11 +17,8 @@ conditions gives both the same disturbances, so they can be compared run by run
   --driver ARG   parameter for zigzag_driver, e.g. yaw:=true; repeatable
   --dead-reckoning  the baseline: the EKF ignores the horizontal sonars and only integrates
                  the IMU (the same as --ekf use_sonar:=false). Same seeds, so it pairs with
-                 the other conditions run by run
-  --truth-topic  ground truth the analysis scores against: /pose_gt_sonar or /pose_gt_sim
-                 (default: truth_topic in the EKF yaml, /pose_gt_sonar). The analysis also
-                 checks the sonar ground truth against Gazebo's in every run. With
-                 --driver yaw:=true use /pose_gt_sim: the sonar one has gaps on the 45 deg legs
+                 the other conditions run by run (nearly: for conditions that change only
+                 the filter, replay one batch with replay-ekf instead, which pairs exactly)
 
 The other settings come from uwr_gazebo config/gazebo_7sonar.yaml and the EKF's
 yaml. Do not change them (or the code) while a batch, or a set of conditions to
@@ -31,7 +28,9 @@ Output, in kf_runs/batch_rosbags/<name>_<date>/:
   <seed>/ekf_sim_*/   the bag of that run
   <seed>/*.log        what the sim, EKF and driver printed
   manifest.csv        seed, bag, status and notes per run; the settings are in batch.txt
-and the analysis of all good runs in kf_runs/analysis/<date>/.
+Nothing is analysed: at the end the analyze-ekf command for the batch is printed. Its
+--truth-topic picks the ground truth (default /pose_gt_sonar); with --driver yaw:=true use
+/pose_gt_sim, as the sonar one has gaps on the 45 deg legs.
 
 --jobs N runs N sims at a time. Each has its own ROS domain (78, 79, ...), Gazebo
 partition and temporary folder, so they do not hear each other or a sim you have
@@ -211,8 +210,6 @@ def main():
     parser.add_argument('--ekf', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('--driver', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('-j', '--jobs', type=int, default=1, help='sims run at the same time (default 1)')
-    parser.add_argument('--truth-topic', choices=['/pose_gt_sonar', '/pose_gt_sim'],
-                        help="ground truth for the analysis (default: the EKF yaml's truth_topic)")
     parser.add_argument('--dead-reckoning', action='store_true',
                         help='IMU only: the EKF ignores the horizontal sonars (--ekf use_sonar:=false)')
     args = parser.parse_args()
@@ -274,13 +271,10 @@ def main():
 
     if not good:
         sys.exit(f'every run failed; see the logs in {batch}')
-    print(f'\n{len(good)} of {args.runs} runs recorded; analysing\n', flush=True)
-    truth = ['--truth-topic', args.truth_topic] if args.truth_topic else []
-    code = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'analyze_ekf.py'),
-                           '--one-run-per-bag', *truth, '-g', args.name, *good]).returncode
-    print(f'\nTo compare conditions in one report:\n  pixi run analyze-ekf {" ".join(['--one-run-per-bag', *truth])} '
-          f'-g {args.name} {os.path.relpath(batch, ROOT)}/*/ekf_sim_* -g OTHER kf_runs/batch_rosbags/OTHER_*/*/ekf_sim_*')
-    sys.exit(code)
+    print(f'\n{len(good)} of {args.runs} runs recorded in {os.path.relpath(batch, ROOT)}\n'
+          f'Analyse them:\n  pixi run analyze-ekf --one-run-per-bag -g {args.name} {os.path.relpath(batch, ROOT)}/*/ekf_sim_*\n'
+          f'Replay them with other filter settings (paired exactly by seed):\n'
+          f'  pixi run replay-ekf --name NAME --from {os.path.relpath(batch, ROOT)} --ekf NAME:=VALUE')
 
 
 if __name__ == '__main__':
