@@ -20,25 +20,29 @@ spawn:                             # spawn pose (map = pool frame, origin at the
   yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
 noise:                             # sensor noise and bad sonar readings added by the sim; keep the EKF's own sigmas at or above the stds
   sonar_std: 0.01                  # sonar range noise, std [m], on every sonar ray
-  # IMU: an MPU-6050-class MEMS (the real robot's). Datasheet noise density: gyro 0.005 deg/s/sqrt(Hz),
-  # accel 400 ug/sqrt(Hz); at 100 Hz that is 0.0009 rad/s and 0.04 m/s^2 std
-  imu_gyro_std: 0.0012             # IMU gyro noise, std [rad/s], each axis (a little above the datasheet's 0.0009)
-  imu_accel_std: 0.04              # IMU accelerometer noise, std [m/s^2], each axis
-  imu_gyro_bias: 0.002             # IMU gyro bias [rad/s] (0.11 deg/s), each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_gyro_bias)
+  # IMU: a SparkFun BNO086 (the real robot's), read as calibrated gyro + accelerometer, orientation from
+  # its Game Rotation Vector (gyro + accel, no magnetometer). Its raw sensors are Bosch BMF055-family
+  # (BNO080 datasheet 6.6); typical noise density gyro 0.014 deg/s/sqrt(Hz), accel 150 ug/sqrt(Hz);
+  # at 100 Hz that is 0.0024 rad/s and 0.015 m/s^2 std. (Was an MPU-6050: 0.005 deg/s/sqrt(Hz), 400 ug/sqrt(Hz).)
+  imu_gyro_std: 0.0025             # IMU gyro noise, std [rad/s], each axis (2x the MPU's: the Bosch gyro is noisier)
+  imu_accel_std: 0.015             # IMU accelerometer noise, std [m/s^2], each axis (the Bosch accel is quieter)
+  imu_gyro_bias: 0.002             # IMU gyro bias [rad/s] (0.11 deg/s), each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_gyro_bias).
+                                   # Residual after the BNO's own zero-rate-offset calibration; uncalibrated it is up to ~1 deg/s
   imu_accel_bias: 0.05             # IMU accelerometer bias [m/s^2], each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_accel_bias)
   # Bias drift during the run, which the start measurement cannot remove: Gazebo's dynamic_bias_stddev,
   # a first-order Gauss-Markov bias. Measured in a still sim, it acts as a random walk: over t << tau
   # the bias moves about drift * sqrt(t) (and settles at a std of drift * sqrt(tau / 2)).
-  # Not in the MPU datasheet; estimates (bias instability, warm-up and temperature): over a 100 s run the
-  # gyro bias moves ~0.03 deg/s and the accel bias ~1 mg. Measure the real IMU (Allan variance) to replace them.
-  imu_gyro_bias_drift: 0.00005     # gyro bias random walk [rad/s/sqrt(s)], each axis; keep the EKF's gyro_bias_walk at or above it
+  # Gyro: from the BNO080/086 datasheet's Game Rotation Vector heading drift, 0.5 deg/min (6.7). A bias random
+  # walk q gives a heading error of q * t^1.5 / sqrt(3); 0.5 deg at 60 s gives q = 3.3e-5 rad/s/sqrt(s).
+  # Accel: not in the datasheet, an estimate (~1 mg over a 100 s run). Measure the real IMU (Allan variance) to replace both.
+  imu_gyro_bias_drift: 0.00004     # gyro bias random walk [rad/s/sqrt(s)], each axis (a little above 3.3e-5); keep the EKF's gyro_bias_walk at or above it
   imu_accel_bias_drift: 0.001      # accel bias random walk [m/s^2/sqrt(s)], each axis
   imu_bias_drift_tau: 300.0        # correlation time of both drifts [s] (also the reference IMU's)
   # Reference IMU, an Xsens MTi-630-class sensor (pool_reference's heading; the EKF does not use it).
   # Datasheet: gyro 0.007 deg/s/sqrt(Hz), accel 60 ug/sqrt(Hz), gyro bias stability 8 deg/h
   ref_imu_gyro_std: 0.0012         # gyro noise, std [rad/s] (0.007 deg/s/sqrt(Hz) at 100 Hz)
   ref_imu_accel_std: 0.006         # accel noise, std [m/s^2] (60 ug/sqrt(Hz) at 100 Hz)
-  ref_imu_gyro_bias: 0.002         # constant gyro bias [rad/s]; measured at the start, like the MPU's
+  ref_imu_gyro_bias: 0.002         # constant gyro bias [rad/s]; measured at the start, like the BNO's
   ref_imu_accel_bias: 0.005        # constant accel bias [m/s^2] (~0.5 mg, factory calibrated)
   ref_imu_gyro_bias_drift: 0.000003   # gyro bias random walk [rad/s/sqrt(s)]: ~0.002 deg/s over 100 s (8 deg/h class)
   ref_imu_accel_bias_drift: 0.00002   # accel bias random walk [m/s^2/sqrt(s)]
@@ -51,7 +55,7 @@ noise:                             # sensor noise and bad sonar readings added b
 # orientation computed from its own gyro and accelerometer (yaw: integrated gyro, no
 # magnetometer), as the real chip does. See uwr_gazebo scripts/imu_emulator.py
 imu_emulators:
-  - {input_topic: /imu/raw, output_topic: /imu/data}             # the MPU: the EKF's IMU
+  - {input_topic: /imu/raw, output_topic: /imu/data}             # the BNO086: the EKF's IMU
   - {input_topic: /imu_ref/raw, output_topic: /imu_ref/data,     # the MTi: pool_reference's heading;
      bias_duration: 10.0}                                       # a longer still window: its bias error sets the reference heading drift
 

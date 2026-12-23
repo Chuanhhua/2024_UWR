@@ -1,7 +1,13 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <xacro:macro name="ping1d" params="name parent *origin
+  <!-- A single-beam sonar on Gazebo topic sonar/${name} (or topic): a gpu_lidar with a
+       5 x 5 ray cone of half angle half_angle. The arguments say which sonar it is: the
+       defaults are a Ping1D (10 deg half angle, 30 m); the 7-sonar robot's EKF sonars
+       (6 m) and its reference Ping1Ds (100 m) get theirs from uwr_gazebo
+       config/gazebo_7sonar.yaml. mass: set it near 0 for an extra sensor that must not
+       change how the robot floats. -->
+  <xacro:macro name="sonar" params="name parent *origin
                                     topic:=''
                                     half_angle:=0.1745 max_range:=30.0 rate:=20
                                     noise_std:=0.01 mass:=0.15 color:=black">

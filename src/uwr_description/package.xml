@@ -3,7 +3,7 @@
 <package format="3">
   <name>uwr_description</name>
   <version>0.0.0</version>
-  <description>URDF/xacro description of the UWR sensor platform: frame, three Ping1D single-beam echosounders and Xsens MTi IMU, with Gazebo sensor tags.</description>
+  <description>URDF/xacro description of the UWR sensor platform, with Gazebo sensor tags. uwr_7sonar: seven single-beam sonars and a BNO086 IMU for the planar EKF, plus three reference Ping1Ds and a reference Xsens MTi IMU for the ground truth. uwr_3sonar: three Ping1Ds and one IMU.</description>
   <maintainer email="liuchuany6@gmail.com">chuanhua</maintainer>
   <license>MIT</license>
 

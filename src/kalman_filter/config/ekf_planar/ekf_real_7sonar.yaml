@@ -10,8 +10,8 @@
     truth_topic: /pose_gt_sonar
 
     # ---- inputs ----
-    imu_topic: /imu/data  # IMU (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity. TODO: the MPU driver's topic
-    ref_imu_topic: /imu_ref/data  # pool_reference only: the reference IMU (Xsens MTi, magnetometer off) it takes its heading from; not the EKF's MPU. TODO: the Xsens driver's topic
+    imu_topic: /imu/data  # IMU (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity. TODO: the BNO086 driver's topic
+    ref_imu_topic: /imu_ref/data  # pool_reference only: the reference IMU (Xsens MTi, magnetometer off) it takes its heading from; not the EKF's BNO086. TODO: the Xsens driver's topic
     # one sensor_msgs/Range topic per sonar, in EKF order. TODO: the real sonar driver's topics
     range_topics: [/sonar/sonar_front/range, 
                     /sonar/sonar_back/range,    
@@ -42,7 +42,8 @@
 
     # ---- noise the EKF assumes ---- TODO: estimate from a bag of the robot sitting still (std of each signal)
     # For process noise Q
-    accel_sigma: 0.15                # accelerometer noise, std [m/s^2]; also covers the tilt error of the IMU orientation (~0.5 deg on an MPU leaks ~0.1 m/s^2 of gravity), or the EKF over-trusts the accelerometer, gates the sonars and diverges
+    accel_sigma: 0.15                # accelerometer noise, std [m/s^2]; also covers the tilt error of the IMU orientation (every 0.5 deg of tilt leaks ~0.1 m/s^2 of gravity), or the EKF over-trusts the accelerometer, gates the sonars and diverges.
+                                     # The BNO086's datasheet gives its gravity estimate 1.5 deg off still, 2.5 deg moving (0.26 - 0.43 m/s^2); the start accel bias measurement removes the fixed part. If the EKF gates sonars or diverges, try 0.2 - 0.3
     gyro_sigma: 0.005                # gyro noise, std [rad/s]
     gyro_bias_walk: 0.0001           # how fast the gyro bias may wander [rad/s/sqrt(s)]
     # For measurement noise R

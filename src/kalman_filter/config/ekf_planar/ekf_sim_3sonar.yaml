@@ -21,6 +21,6 @@
 
     init_z: 0.0                      # z of the published pose [m]: no depth_topic here, so z is not estimated
 
-    beam_half_angle: 0.1745          # half the sonar beam cone width [rad] (0.1745 = 10 deg, as in ping1d.xacro)
+    beam_half_angle: 0.1745          # half the sonar beam cone width [rad] (0.1745 = 10 deg, the default in uwr_description sonar.xacro)
     min_range: 0.3                   # shortest range the sonar can measure [m]; closer predictions are skipped
     sonar_sigma: 0.02                # sonar range noise, std [m] (the sim adds 1 cm; 0.02 is cautious)

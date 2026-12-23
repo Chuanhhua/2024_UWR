@@ -10,8 +10,8 @@
   <material name="blue"><color rgba="0.2 0.4 0.9 1"/></material>
   <material name="green"><color rgba="0.1 0.8 0.3 1"/></material>   <!-- the reference Ping1Ds -->
   <xacro:include filename="macros/inertia.xacro"/>
-  <xacro:include filename="macros/ping1d.xacro"/>
-  <xacro:include filename="macros/mpu_imu.xacro"/>
+  <xacro:include filename="macros/sonar.xacro"/>
+  <xacro:include filename="macros/imu.xacro"/>
   <xacro:property name="L" value="0.3"/>    <!-- length along x (m) -->
   <xacro:property name="W" value="0.3"/>    <!-- width along y (m) -->
   <xacro:property name="H" value="0.05"/>   <!-- height along z (m) -->
@@ -58,77 +58,77 @@
   </link>
 
   <!-- planar sonars: name, x, y, yaw. Order matches the EKF's sonar index. -->
-  <xacro:ping1d name="sonar_front" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_front" parent="base_link_gt" max_range="${sonar_max_range}"
                 half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} 0 ${sonar_z}" rpy="0 0 0"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_back" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_back" parent="base_link_gt" max_range="${sonar_max_range}"
                 half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} 0 ${sonar_z}" rpy="0 0 ${pi}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_front_left" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_front_left" parent="base_link_gt" max_range="${sonar_max_range}"
                 half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} ${sonar_h} ${sonar_z}" rpy="0 0 ${corner}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_front_right" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_front_right" parent="base_link_gt" max_range="${sonar_max_range}"
                 half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${sonar_h} ${-sonar_h} ${sonar_z}" rpy="0 0 ${-corner}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_back_left" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_back_left" parent="base_link_gt" max_range="${sonar_max_range}"
                 half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} ${sonar_h} ${sonar_z}" rpy="0 0 ${pi - corner}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_back_right" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_back_right" parent="base_link_gt" max_range="${sonar_max_range}"
                 half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="${-sonar_h} ${-sonar_h} ${sonar_z}" rpy="0 0 ${corner - pi}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
   <!-- downward: not used by the planar EKF -->
-  <xacro:ping1d name="sonar_down" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_down" parent="base_link_gt" max_range="${sonar_max_range}"
                 half_angle="$(arg sonar_half_angle)" noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
   <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one back
        along x and one left along y, above the planar ring, and one down, just in
        front of the EKF's down sonar. Nearly massless so they
        do not change how the robot floats or moves: assume it is re-ballasted. -->
-  <xacro:ping1d name="sonar_ref_back" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+  <xacro:sonar name="sonar_ref_back" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                 half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001" color="green">
     <origin xyz="${-sonar_h} 0 -0.2" rpy="0 0 ${pi}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_ref_left" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+  <xacro:sonar name="sonar_ref_left" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                 half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001" color="green">
     <origin xyz="0 ${sonar_h} -0.2" rpy="0 0 ${pi/2}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_ref_down" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+  <xacro:sonar name="sonar_ref_down" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                 half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg sonar_noise_std)" mass="0.001" color="green">
     <origin xyz="0.07 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:mpu_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
+  <xacro:imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
                  gyro_bias="$(arg imu_gyro_bias)" accel_bias="$(arg imu_accel_bias)"
                  gyro_bias_drift="$(arg imu_gyro_bias_drift)" accel_bias_drift="$(arg imu_accel_bias_drift)"
                  bias_drift_tau="$(arg imu_bias_drift_tau)">
     <origin xyz="0 0 0.035" rpy="0 0 0"/>
-  </xacro:mpu_imu>
+  </xacro:imu>
 
   <!-- reference IMU (an Xsens MTi), NOT used by the EKF: pool_reference takes its heading
        from it. Nearly massless, like the reference Ping1Ds. -->
-  <xacro:mpu_imu parent="base_link_gt" name="imu_ref" mass="0.001"
+  <xacro:imu parent="base_link_gt" name="imu_ref" mass="0.001"
                  gyro_std="$(arg ref_imu_gyro_std)" accel_std="$(arg ref_imu_accel_std)"
                  gyro_bias="$(arg ref_imu_gyro_bias)" accel_bias="$(arg ref_imu_accel_bias)"
                  gyro_bias_drift="$(arg ref_imu_gyro_bias_drift)" accel_bias_drift="$(arg ref_imu_accel_bias_drift)"
                  bias_drift_tau="$(arg imu_bias_drift_tau)">
     <origin xyz="0 0.05 0.035" rpy="0 0 0"/>
-  </xacro:mpu_imu>
+  </xacro:imu>
 
   <!-- water drag: force = coefficient x velocity. Only the linear terms are used:
       xU/yV/zW for movement (N per m/s), kP/mQ/nR for rotation. 0 = off. -->

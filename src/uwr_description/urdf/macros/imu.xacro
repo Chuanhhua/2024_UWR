@@ -17,15 +17,16 @@
     <z><xacro:noise_one stddev="${stddev}" bias="${bias}" drift="${drift}" drift_tau="${drift_tau}"/></z>
   </xacro:macro>
 
-  <!-- An IMU on Gazebo topic ${name}. The noise settings make it an MPU (the robot's) or,
-       with smaller values, the reference MTi. Gazebo's orientation output is the exact
-       pose; uwr_gazebo imu_emulator replaces it with one computed from this sensor's own
-       gyro and accelerometer, as the real chip does. mass: set it near 0 for an extra
-       sensor that must not change how the robot floats. -->
-  <xacro:macro name="mpu_imu" params="parent *origin name:=imu rate:=100 mass:=0.05
-                                      gyro_std:=0.0012 accel_std:=0.006
-                                      gyro_bias:=0 accel_bias:=0
-                                      gyro_bias_drift:=0 accel_bias_drift:=0 bias_drift_tau:=0">
+  <!-- An IMU on Gazebo topic ${name}. The noise arguments say which sensor it is: the
+       robot's BNO086 (the defaults below) or the reference MTi (uwr_gazebo
+       config/gazebo_7sonar.yaml sets both). Gazebo's orientation output is the exact pose;
+       uwr_gazebo imu_emulator replaces it with one computed from this sensor's own gyro and
+       accelerometer, as the real chip does. mass: set it near 0 for an extra sensor that
+       must not change how the robot floats. -->
+  <xacro:macro name="imu" params="parent *origin name:=imu rate:=100 mass:=0.05
+                                  gyro_std:=0.0025 accel_std:=0.015
+                                  gyro_bias:=0 accel_bias:=0
+                                  gyro_bias_drift:=0 accel_bias_drift:=0 bias_drift_tau:=0">
     <joint name="${name}_joint" type="fixed">
       <parent link="${parent}"/>
       <child link="${name}_link"/>

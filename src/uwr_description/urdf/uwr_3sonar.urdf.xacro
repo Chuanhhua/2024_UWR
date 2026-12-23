@@ -4,7 +4,7 @@
   <material name="black"><color rgba="0.1 0.1 0.1 1"/></material>
   <material name="blue"><color rgba="0.2 0.4 0.9 1"/></material>
   <xacro:include filename="macros/inertia.xacro"/>
-  <xacro:include filename="macros/ping1d.xacro"/>
+  <xacro:include filename="macros/sonar.xacro"/>
   <!-- Required xacro args, no defaults: uwr_gazebo sim.launch.py passes them from
        config/gazebo_3sonar.yaml, the only place they are set (a missing one fails
        with "Undefined substitution argument"):
@@ -15,7 +15,7 @@
        imu_gyro_bias     [rad/s] constant gyro bias, each axis (sign random per axis, per run)
        imu_accel_bias    [m/s^2] constant accelerometer bias, each axis (sign random per axis, per run) -->
   <xacro:property name="sonar_max_range" value="$(arg sonar_max_range)"/>
-  <xacro:include filename="macros/mpu_imu.xacro"/>
+  <xacro:include filename="macros/imu.xacro"/>
   <xacro:property name="L" value="0.3"/>    <!-- length along x (m) -->
   <xacro:property name="W" value="0.3"/>    <!-- width along y (m) -->
   <xacro:property name="H" value="0.05"/>    <!-- height along z (m) -->
@@ -36,25 +36,25 @@
    <xacro:box_inertia m="${mass}" x="${L}" y="${W}" z="${H}"/>
   </link>
 
-  <xacro:ping1d name="sonar_surge" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_surge" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 -1" rpy="0 0 0"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_sway" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_sway" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 -1" rpy="0 0 ${pi/2}"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:ping1d name="sonar_heave" parent="base_link_gt" max_range="${sonar_max_range}"
+  <xacro:sonar name="sonar_heave" parent="base_link_gt" max_range="${sonar_max_range}"
                 noise_std="$(arg sonar_noise_std)">
     <origin xyz="0 0 -1" rpy="0 ${pi/2} 0"/>
-  </xacro:ping1d>
+  </xacro:sonar>
 
-  <xacro:mpu_imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
+  <xacro:imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
                  gyro_bias="$(arg imu_gyro_bias)" accel_bias="$(arg imu_accel_bias)">
     <origin xyz="0 0 0.035" rpy="0 0 0"/>
-  </xacro:mpu_imu>
+  </xacro:imu>
 
   <!-- water drag: force = coefficient x velocity. Only the linear terms are used:
       xU/yV/zW for movement (N per m/s), kP/mQ/nR for rotation. 0 = off. -->
