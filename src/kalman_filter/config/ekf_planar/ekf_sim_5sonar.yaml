@@ -1,0 +1,83 @@
+# Planar EKF on the 5-sonar Gazebo sim (uwr_gazebo sim.launch.py config:=gazebo_5sonar).
+#   ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=5sonar   (reads this file)
+# The start pose (init_x / init_y / init_psi), max_range and beam_half_angle are not here: the
+# launch file takes them from uwr_gazebo config/gazebo_5sonar.yaml (spawn, sonar_max_range,
+# sonar_half_angle), so the EKF's sonar model matches the simulated sonars.
+# Pool: the node's default 15 x 25 m pool; its frame is the map frame (the Gazebo world).
+# Layout matches uwr_5sonar.urdf.xacro: one sonar at the middle of each side, 0.15 m from
+# the centre, pointing straight out. sonar_down is not planar and is left out. Lists are in
+# EKF sonar order:
+#   front, back, left, right
+# Everything else is the same as ekf_sim_7sonar.yaml.
+/**:
+  ros__parameters:
+    # ---- ground truth the analysis (analyze_ekf.py) scores the EKF against ----
+    # /pose_gt_sonar: the three reference sonars (pool_reference), as in the real pool; position only (its heading
+    #                 is the EKF's own BNO086 gyro, so score heading against /pose_gt_sim: analyze-ekf's gz hdg columns); needs the
+    #                 heading within 12.5 deg of 0 / 90 / 180 / 270, so use /pose_gt_sim with yaw:=true
+    # /pose_gt_sim:   Gazebo's true pose (sim only). Both are recorded; analyze-ekf --truth-topic overrides this
+    truth_topic: /pose_gt_sonar
+
+    imu_topic: /imu/data             # IMU input (sensor_msgs/Imu): gyro z drives the heading, accelerometer the velocity
+
+    range_topics: [/sonar/sonar_front/range, /sonar/sonar_back/range,      # one sensor_msgs/Range topic per sonar (from scan_to_range)
+                   /sonar/sonar_left/range, /sonar/sonar_right/range]
+    sonar_ox:    [0.15, -0.15, 0.0, 0.0]                                   # sonar mount position along the body x axis (forward) [m]
+    sonar_oy:    [0.0, 0.0, 0.15, -0.15]                                   # sonar mount position along the body y axis (left) [m]
+    sonar_alpha: [0.0, 3.141592653589793, 1.5707963267948966, -1.5707963267948966]  # beam direction from the body x axis [rad]: 0, 180, 90, -90 deg
+
+
+    # ---- depth (z up, 0 at the water surface) ----
+    depth_topic: /sonar/sonar_down/range  # down sonar (sensor_msgs/Range); "" = z not estimated, stays at init_z
+    depth_sonar_ox: 0.0              # its mount position in the body frame [m]
+    depth_sonar_oy: 0.0
+    depth_sonar_oz: -0.3             # below base_link
+    pool_depth: 2.0                  # water surface to the flat floor [m]
+    depth_sigma: 0.03                # down-sonar noise, std [m], with what the tilt model leaves (above the sim's 2 cm DYP-L08 noise, which also reads ~2 cm short)
+    accel_z_sigma: 0.5               # vertical acceleration uncertainty, std [m/s^2]; too small and z locks on to a drift and gates the sonar
+    gravity: 9.8                      # taken off the levelled vertical acceleration [m/s^2] (Gazebo uses 9.8)
+    init_z: 0.0                      # start height of base_link [m] (0 = floating at the surface); also the z of the odom frame
+    init_z_sigma: 0.5                # wide, so the first down-sonar readings correct it, std [m]
+
+    min_range: 0.05                  # shortest range the sonar can measure [m]; closer predictions are skipped (DYP-L08 blind zone, as in uwr_5sonar.urdf.xacro)
+    sonar_sigma: 0.05                # sonar range error, std [m]: not just the sensor noise (the sim adds 2 cm: DYP-L08, uwr_gazebo config/gazebo_5sonar.yaml sonar_std) but the model error too (cone edge, heading wobble, beam rays). At 0.01 the gate rejected 3-5 cm disagreements, locked out the only y sonar and the EKF diverged
+    sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption); at least the sim's sway_noise and current_noise combined (sqrt(0.05^2 + 0.05^2) = 0.071 with uwr_gazebo config/gazebo_5sonar.yaml), or the EKF over-trusts it and loses its heading
+    max_incidence: 0.873             # most oblique beam-to-wall angle still trusted [rad] (0.873 = 50 deg)
+
+    # ---- noise the EKF assumes ----
+    gyro_sigma: 0.005                # gyro noise, std [rad/s]
+    gyro_bias_walk: 0.0001           # how fast the gyro bias may wander [rad/s/sqrt(s)]
+    accel_sigma: 0.15                # accelerometer noise, std [m/s^2]; also covers the tilt error of the IMU orientation (every 0.5 deg of tilt leaks ~0.1 m/s^2 of gravity), or the EKF over-trusts the accelerometer, gates the sonars and diverges
+
+    # ---- bad readings ----
+    gate_chi2: 6.63                  # reject a sonar reading whose innovation^2 / S exceeds this (6.63 = 99%)
+    gate_reset_count: 20             # after this many rejections in a row that agree with each other, trust the next reading anyway (0 = never)
+    gate_reset_spread: 0.2           # [m] most the rejected readings' innovations may spread (max - min) about a straight-line fit and still count as agreeing, so a steady ramp from a velocity error recovers (0 = no check)
+    reset_pos_sigma: 0.5             # on such a recovery, extra position std added towards the wall that sonar sees [m]
+    reset_psi_sigma: 0.087           # on such a recovery, extra heading std added [rad] (0.087 = 5 deg)
+    reset_vel_sigma: 0.3             # on such a recovery, extra velocity std added towards that wall [m/s]
+
+    # ---- start uncertainty (the start pose itself comes from the sim's spawn) ----
+    # stds: each is squared onto the diagonal of the starting covariance P
+    # (px, py, psi, vx, vy, gyro bias); off-diagonals start at 0. ~/reset restores the same P.
+    init_x_sigma: 0.1                # start x uncertainty (across the pool), std [m]
+    init_y_sigma: 0.1                # start y uncertainty (along the pool), std [m]
+    init_psi_sigma: 0.05             # start heading uncertainty, std [rad]
+    init_vel_sigma: 0.02             # start velocity uncertainty, std [m/s] (the robot starts at rest)
+    init_bias_sigma: 0.01            # start gyro bias uncertainty, std [rad/s] (only if the bias is not measured)
+    measure_gyro_bias: true          # at start and after ~/reset, keep the robot still while the gyro bias is measured (starting value of the bias state)
+    measure_accel_bias: true         # in the same still window, measure the levelled accel x / y bias (a fixed value, subtracted before predict; ~0 in the sim, whose IMU has no bias)
+    bias_duration: 5.0               # how long the still window lasts [s]; the start pose is held meanwhile. Gazebo's z accel jitters by ~0.4 m/s^2, and 5 s averages that to ~0.013 of its 0.05 bias
+
+# The sonar ground truth (/pose_gt_sonar). ekf_planar_sim.launch.py passes this section to
+# pool_reference (the EKF ignores it); the 7-sonar config has none, so it keeps the node's defaults
+# (back and left reference sonars, the MTi's heading).
+pool_reference:
+  ros__parameters:
+    ref_range_topics: [/sonar/sonar_ref_front/range, /sonar/sonar_ref_right/range]  # the two planar reference Ping1Ds
+    ref_ox: [0.15, 0.0]                         # their mount position along the body x axis [m]
+    ref_oy: [0.0, -0.15]                        # along the body y axis [m]
+    ref_alpha: [0.0, -1.5707963267948966]       # beam direction from the body x axis [rad]: front 0, right -90 deg
+    ref_imu_topic: /imu/data                    # heading from the BNO086 (the EKF's IMU), not the MTi: it only decides which
+                                                # walls the beams face and when they are square to them, which moves x / y by mm,
+                                                # but it makes /pose_gt_sonar's heading the EKF's own gyro: do not score heading against it

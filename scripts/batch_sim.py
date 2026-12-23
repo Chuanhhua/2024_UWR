@@ -5,6 +5,7 @@
   pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true
   pixi run batch-sim --name no_recovery -n 30 --ekf gate_reset_count:=0
   pixi run batch-sim --name dead_reckoning -n 30 --dead-reckoning
+  pixi run batch-sim --name five_sonar -n 30 --robot 5sonar
 
 Every run is a fresh launch: headless Gazebo, the EKF, then the zig-zag driver,
 recorded into its own bag with both ground truths, /pose_gt_sonar (the reference
@@ -13,6 +14,8 @@ outliers, the water disturbances and Gazebo's sensor noise. The same seed in two
 conditions gives both the same disturbances, so they can be compared run by run
 (the timing, and so the exact readings, still differ a little).
 
+  --robot NAME   7sonar (default) or 5sonar: the sim's config:=gazebo_<NAME>, the EKF's robot:=<NAME>
+                 and the driver's config:=gazebo_<NAME>
   --ekf ARG      launch argument for ekf_planar_sim.launch.py, e.g. use_no_sideslip:=true; repeatable
   --driver ARG   parameter for zigzag_driver, e.g. yaw:=true; repeatable
   --dead-reckoning  the baseline: the EKF ignores the horizontal sonars and only integrates
@@ -20,8 +23,8 @@ conditions gives both the same disturbances, so they can be compared run by run
                  the other conditions run by run (nearly: for conditions that change only
                  the filter, replay one batch with replay-ekf instead, which pairs exactly)
 
-The other settings come from uwr_gazebo config/gazebo_7sonar.yaml and the EKF's
-yaml. Do not change them (or the code) while a batch, or a set of conditions to
+The other settings come from uwr_gazebo config/gazebo_<robot>.yaml and the EKF's
+yaml (ekf_sim_<robot>.yaml). Do not change them (or the code) while a batch, or a set of conditions to
 be compared, is running.
 
 Output, in kf_runs/batch_rosbags/<name>_<date>/:
@@ -149,7 +152,7 @@ def wait_for_imu(sim, env):
     raise RuntimeError('the sim published no IMU data (see sim.log)')
 
 
-def one_run(folder, seed, ekf_args, driver_args, env):
+def one_run(folder, seed, robot, ekf_args, driver_args, env):
     """One sim run into folder; returns (bag path, notes)."""
     os.makedirs(folder)
     logs = {name: os.path.join(folder, name + '.log') for name in ('sim', 'ekf', 'driver')}
@@ -157,19 +160,19 @@ def one_run(folder, seed, ekf_args, driver_args, env):
     try:
         # gazebo sim, headless; it publishes Gazebo's true pose on /pose_gt_sim
         sim_process = start(['ros2', 'launch', 'uwr_gazebo', 'sim.launch.py', 'gui:=false',
-                             f'seed:={seed}'], logs['sim'], env)
+                             f'config:=gazebo_{robot}', f'seed:={seed}'], logs['sim'], env)
         wait_for_imu(sim_process, env)
         time.sleep(5)                        # let the spawned robot settle on the water
         
         # the EKF, the sonar ground truth (/pose_gt_sonar) and the bag recorder
         ekf_process = start(['ros2', 'launch', 'kalman_filter', 'ekf_planar_sim.launch.py',
-                             f'bag_dir:={folder}', *ekf_args], logs['ekf'], env)
+                             f'robot:={robot}', f'bag_dir:={folder}', *ekf_args], logs['ekf'], env)
         wait_for_log(logs['ekf'], 'gyro bias', ekf_process)     # printed when the still window is over
         time.sleep(3)
         
         # driver
         driver_command = ['ros2', 'run', 'uwr_gazebo', 'zigzag_driver', '--ros-args',
-                   '-p', 'use_sim_time:=true', '-p', f'seed:={seed}']
+                   '-p', 'use_sim_time:=true', '-p', f'seed:={seed}', '-p', f'config:=gazebo_{robot}']
         for arg in driver_args:
             driver_command += ['-p', arg]
         driver_process = start(driver_command, logs['driver'], env)
@@ -218,6 +221,8 @@ def main():
     parser.add_argument('--name', required=True, help='name of this condition, e.g. baseline')
     parser.add_argument('-n', '--runs', type=int, default=30, help='number of runs (default 30)')
     parser.add_argument('--first-seed', type=int, default=10, help='seed of the first run (default 10)')
+    parser.add_argument('--robot', choices=('7sonar', '5sonar'), default='7sonar',
+                        help='which robot: the sim, EKF and driver configs (default 7sonar)')
     parser.add_argument('--ekf', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('--driver', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('-j', '--jobs', type=int, default=1, help='sims run at the same time (default 1)')
@@ -254,7 +259,7 @@ def main():
         try:
             for attempt in range(1, ATTEMPTS + 1):
                 try:
-                    bag, notes = one_run(folder, seed, args.ekf, args.driver, env)
+                    bag, notes = one_run(folder, seed, args.robot, args.ekf, args.driver, env)
                     if attempt > 1:
                         notes = '; '.join(filter(None, [f'attempt {attempt}', notes]))
                     return [seed, os.path.relpath(bag, batch), 'ok', notes], bag, time.time() - began

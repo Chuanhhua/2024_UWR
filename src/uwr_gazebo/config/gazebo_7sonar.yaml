@@ -59,7 +59,7 @@ imu_emulators:
   - {input_topic: /imu_ref/raw, output_topic: /imu_ref/data,     # the MTi: pool_reference's heading;
      bias_duration: 10.0}                                       # a longer still window: its bias error sets the reference heading drift
 
-zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its only ROS parameter of its own is yaw)
+zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its own ROS parameters are yaw, seed and config)
   legs: 4                          # number of legs, alternating leg_angle / 180 - leg_angle, with a turn between them if run with yaw:=true
   leg_time: 8.5                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.0 m (was 7.0: 2.25 m)
   leg_angle: 20.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot

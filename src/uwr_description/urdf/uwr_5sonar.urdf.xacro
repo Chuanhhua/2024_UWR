@@ -1,0 +1,153 @@
+<?xml version="1.0"?>
+<!-- Same robot as uwr_7sonar.urdf.xacro, with the 5-sonar layout:
+       four planar sonars 0.30 m below base_link_gt, one at the middle of each side of the
+       0.30 m square pointing straight out (front, back, left, right),
+       plus one pointing down. All five are DYP-L08 underwater ultrasonic sensors
+       (5 - 800 cm, UART or RS485).
+     The reference Ping1Ds face front and right (the 7-sonar robot's face back and left),
+     plus one down. -->
+<robot name="uwr" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <material name="orange"><color rgba="1.0 0.5 0.1 1"/></material>
+  <material name="black"><color rgba="0.1 0.1 0.1 1"/></material>
+  <material name="blue"><color rgba="0.2 0.4 0.9 1"/></material>
+  <material name="green"><color rgba="0.1 0.8 0.3 1"/></material>   <!-- the reference Ping1Ds -->
+  <xacro:include filename="macros/inertia.xacro"/>
+  <xacro:include filename="macros/sonar.xacro"/>
+  <xacro:include filename="macros/imu.xacro"/>
+  <xacro:property name="L" value="0.3"/>    <!-- length along x (m) -->
+  <xacro:property name="W" value="0.3"/>    <!-- width along y (m) -->
+  <xacro:property name="H" value="0.05"/>   <!-- height along z (m) -->
+  <xacro:property name="mass" value="${0.5 * 1000 * L * W * H - 0.5}"/>
+
+  <xacro:property name="sonar_h" value="0.15"/>   <!-- half the square: sonar offset from centre (m) -->
+  <xacro:property name="sonar_z" value="-0.3"/>   <!-- EKF sonars below base_link_gt (m) -->
+  <xacro:property name="ref_z" value="-0.2"/>     <!-- reference planar Ping1Ds below base_link_gt (m), above the EKF ring -->
+  <xacro:property name="dyp_min_range" value="0.05"/>   <!-- DYP-L08 blind zone (m): its range starts at 5 cm -->
+
+  <!-- Required xacro args, no defaults: uwr_gazebo sim.launch.py passes them from the
+       robot's config in uwr_gazebo/config (a missing one fails with "Undefined
+       substitution argument"):
+       sonar_max_range   [m] farthest echo the EKF's five sonars report (8 m: DYP-L08)
+       sonar_noise_std   [m] gaussian range noise on every ray of the EKF's five sonars
+       sonar_half_angle  [rad] half the beam width of the EKF's five sonars
+       imu_gyro_std      [rad/s] gaussian gyro noise, each axis
+       imu_accel_std     [m/s^2] gaussian accelerometer noise, each axis
+       imu_gyro_bias     [rad/s] constant gyro bias, each axis (sign random per axis, per run)
+       imu_accel_bias    [m/s^2] constant accelerometer bias, each axis (sign random per axis, per run)
+       imu_gyro_bias_drift   [rad/s/sqrt(s)] gyro bias random walk (Gazebo dynamic_bias_stddev), each axis
+       imu_accel_bias_drift  [m/s^2/sqrt(s)] the same for the accelerometer
+       imu_bias_drift_tau    [s] correlation time of both drifts
+       ref_imu_gyro_std, ref_imu_accel_std, ref_imu_gyro_bias, ref_imu_accel_bias,
+       ref_imu_gyro_bias_drift, ref_imu_accel_bias_drift
+                         the same for the reference IMU (an MTi; pool_reference's heading)
+       ref_sonar_max_range   [m] range of the three reference Ping1Ds
+       ref_sonar_half_angle  [rad] half their beam width
+       ref_sonar_noise_std   [m] gaussian range noise on every ray of the reference Ping1Ds -->
+  <xacro:property name="sonar_max_range" value="$(arg sonar_max_range)"/>
+
+  <link name="base_link_gt">
+    <visual>
+      <geometry>
+        <box size="${L} ${W} ${H}"/>
+      </geometry>
+      <material name="orange"/>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="${L} ${W} ${H}"/>
+      </geometry>
+    </collision>
+   <xacro:box_inertia m="${mass}" x="${L}" y="${W}" z="${H}"/>
+  </link>
+
+  <!-- planar sonars, one per side, pointing straight out. Order matches the EKF's sonar index. -->
+  <xacro:sonar name="sonar_front" parent="base_link_gt" max_range="${sonar_max_range}"
+               half_angle="$(arg sonar_half_angle)" min_range="${dyp_min_range}" noise_std="$(arg sonar_noise_std)">
+    <origin xyz="${sonar_h} 0 ${sonar_z}" rpy="0 0 0"/>
+  </xacro:sonar>
+
+  <xacro:sonar name="sonar_back" parent="base_link_gt" max_range="${sonar_max_range}"
+               half_angle="$(arg sonar_half_angle)" min_range="${dyp_min_range}" noise_std="$(arg sonar_noise_std)">
+    <origin xyz="${-sonar_h} 0 ${sonar_z}" rpy="0 0 ${pi}"/>
+  </xacro:sonar>
+
+  <xacro:sonar name="sonar_left" parent="base_link_gt" max_range="${sonar_max_range}"
+               half_angle="$(arg sonar_half_angle)" min_range="${dyp_min_range}" noise_std="$(arg sonar_noise_std)">
+    <origin xyz="0 ${sonar_h} ${sonar_z}" rpy="0 0 ${pi/2}"/>
+  </xacro:sonar>
+
+  <xacro:sonar name="sonar_right" parent="base_link_gt" max_range="${sonar_max_range}"
+               half_angle="$(arg sonar_half_angle)" min_range="${dyp_min_range}" noise_std="$(arg sonar_noise_std)">
+    <origin xyz="0 ${-sonar_h} ${sonar_z}" rpy="0 0 ${-pi/2}"/>
+  </xacro:sonar>
+
+  <!-- downward: the EKF's depth (update_depth), not a planar sonar -->
+  <xacro:sonar name="sonar_down" parent="base_link_gt" max_range="${sonar_max_range}"
+               half_angle="$(arg sonar_half_angle)" min_range="${dyp_min_range}" noise_std="$(arg sonar_noise_std)">
+    <origin xyz="0 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
+  </xacro:sonar>
+
+  <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one front
+       along x and one right along -y, above the EKF's front and right sonars, and one
+       down, just in front of the EKF's down sonar. Nearly massless so they do not change
+       how the robot floats or moves: assume it is re-ballasted. -->
+  <xacro:sonar name="sonar_ref_front" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+               half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg ref_sonar_noise_std)" mass="0.001" color="green">
+    <origin xyz="${sonar_h} 0 ${ref_z}" rpy="0 0 0"/>
+  </xacro:sonar>
+
+  <xacro:sonar name="sonar_ref_right" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+               half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg ref_sonar_noise_std)" mass="0.001" color="green">
+    <origin xyz="0 ${-sonar_h} ${ref_z}" rpy="0 0 ${-pi/2}"/>
+  </xacro:sonar>
+
+  <xacro:sonar name="sonar_ref_down" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+               half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg ref_sonar_noise_std)" mass="0.001" color="green">
+    <origin xyz="0.07 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
+  </xacro:sonar>
+
+  <!-- the robot's IMU (a BNO086): the EKF's -->
+  <xacro:imu parent="base_link_gt" gyro_std="$(arg imu_gyro_std)" accel_std="$(arg imu_accel_std)"
+             gyro_bias="$(arg imu_gyro_bias)" accel_bias="$(arg imu_accel_bias)"
+             gyro_bias_drift="$(arg imu_gyro_bias_drift)" accel_bias_drift="$(arg imu_accel_bias_drift)"
+             bias_drift_tau="$(arg imu_bias_drift_tau)">
+    <origin xyz="0 0 0.035" rpy="0 0 0"/>
+  </xacro:imu>
+
+  <!-- reference IMU (an Xsens MTi), NOT used by the EKF: pool_reference takes its heading
+       from it. Nearly massless, like the reference Ping1Ds. -->
+  <xacro:imu parent="base_link_gt" name="imu_ref" mass="0.001"
+             gyro_std="$(arg ref_imu_gyro_std)" accel_std="$(arg ref_imu_accel_std)"
+             gyro_bias="$(arg ref_imu_gyro_bias)" accel_bias="$(arg ref_imu_accel_bias)"
+             gyro_bias_drift="$(arg ref_imu_gyro_bias_drift)" accel_bias_drift="$(arg ref_imu_accel_bias_drift)"
+             bias_drift_tau="$(arg imu_bias_drift_tau)">
+    <origin xyz="0 0.05 0.035" rpy="0 0 0"/>
+  </xacro:imu>
+
+  <!-- water drag: force = coefficient x velocity. Only the linear terms are used:
+      xU/yV/zW for movement (N per m/s), kP/mQ/nR for rotation. 0 = off. -->
+  <gazebo>
+    <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
+      <link_name>base_link_gt</link_name>
+      <xDotU>0</xDotU><yDotV>0</yDotV><zDotW>0</zDotW>
+      <kDotP>0</kDotP><mDotQ>0</mDotQ><nDotR>0</nDotR>
+      <xUabsU>0</xUabsU><yVabsV>0</yVabsV><zWabsW>0</zWabsW>
+      <kPabsP>0</kPabsP><mQabsQ>0</mQabsQ><nRabsR>0</nRabsR>
+      <xU>-10</xU><yV>-10</yV><zW>-10</zW>
+      <kP>-1</kP><mQ>-1</mQ><nR>-1</nR>
+    </plugin>
+  </gazebo>
+
+  <!-- ground truth: the robot's true pose and velocity, for evaluating the KF -->
+  <gazebo>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <dimensions>3</dimensions>
+      <odom_frame>map</odom_frame>
+      <robot_base_frame>base_link_gt</robot_base_frame>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <odom_topic>/model/uwr/odometry</odom_topic>
+      <tf_topic>/model/uwr/pose</tf_topic>
+    </plugin>
+  </gazebo>
+
+</robot>

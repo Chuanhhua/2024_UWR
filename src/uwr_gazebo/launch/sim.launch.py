@@ -3,6 +3,7 @@ converter, sensor noise, where it spawns and the ROS-Gazebo bridge topics come
 from a config in uwr_gazebo/config/, picked by name (without .yaml):
 
   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_7sonar   # 7-sonar robot, zig-zag start
+  ros2 launch uwr_gazebo sim.launch.py config:=gazebo_5sonar   # 5-sonar robot, zig-zag start
   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_3sonar   # 3-sonar robot, pool centre
 
   gui:=false   run Gazebo without its window (the sonars still work), for
@@ -11,9 +12,10 @@ from a config in uwr_gazebo/config/, picked by name (without .yaml):
                (instead of the config's sonar_seed) and Gazebo's sensor noise (otherwise
                different every launch). The water disturbances are zigzag_driver's own seed
 
-Default: gazebo_7sonar. Its planar EKF (fixed to gazebo_7sonar; it reads its start
-pose and sonar range from the same config):
-  ros2 launch kalman_filter ekf_planar_sim.launch.py
+Default: gazebo_7sonar. The planar EKF reads its start pose and sonar range from
+the same config, picked by its robot argument:
+  ros2 launch kalman_filter ekf_planar_sim.launch.py                 # gazebo_7sonar
+  ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=5sonar   # gazebo_5sonar
 
 Starts: Gazebo with the pool, robot_state_publisher, the robot spawn, the
 ROS-Gazebo bridge, the sonar converter, the config's IMU emulators (imu_emulators:
@@ -60,9 +62,11 @@ def make_sim(context):
         xacro_cmd += f" sonar_half_angle:={cfg['sonar_half_angle']}"
     if 'sonar_corner_angle' in cfg:       # direction of the corner sonars (7-sonar robot)
         xacro_cmd += f" sonar_corner_angle:={cfg['sonar_corner_angle']}"
-    if 'ref_sonar_max_range' in cfg:      # reference Ping1Ds (7-sonar robot)
+    if 'ref_sonar_max_range' in cfg:      # reference Ping1Ds (7- and 5-sonar robots)
         xacro_cmd += (f" ref_sonar_max_range:={cfg['ref_sonar_max_range']}"
                       f" ref_sonar_half_angle:={cfg['ref_sonar_half_angle']}")
+    if 'ref_sonar_std' in noise:          # their own range noise (5-sonar robot; the 7-sonar one uses sonar_std)
+        xacro_cmd += f" ref_sonar_noise_std:={noise['ref_sonar_std']}"
     robot_description = ParameterValue(Command(xacro_cmd), value_type=str)
 
     spawn = cfg['spawn']
@@ -102,7 +106,9 @@ def make_sim(context):
                      parameters=[{'use_sim_time': True,
                                   'sonar_dropout': float(noise['sonar_dropout']),
                                   'sonar_outlier': float(noise['sonar_outlier']),
-                                  'sonar_seed': int(seed or noise['sonar_seed'])}])
+                                  'sonar_seed': int(seed or noise['sonar_seed']),
+                                  # which sonars to convert; without it the converter's default (the 7-sonar robot's)
+                                  **({'sonars': cfg['sonars']} if 'sonars' in cfg else {})}])
 
     # Gazebo's IMU orientation is exact: each emulator republishes an IMU with the orientation
     # computed from its own gyro and accelerometer, as the real chip does
@@ -127,7 +133,7 @@ def generate_launch_description():
                               description='false: run Gazebo without its window (much less CPU)'),
         DeclareLaunchArgument('config', default_value='gazebo_7sonar',
                               description='sim config name in uwr_gazebo/config/ '
-                                          '(without .yaml), e.g. gazebo_7sonar or gazebo_3sonar'),
+                                          '(without .yaml), e.g. gazebo_7sonar, gazebo_5sonar or gazebo_3sonar'),
         DeclareLaunchArgument('seed', default_value='',
                               description="seed for the sonar faults and Gazebo's sensor noise; default: "
                                           "the config's sonar_seed, and Gazebo unseeded"),

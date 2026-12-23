@@ -1,9 +1,11 @@
-"""Planar EKF on the Gazebo sim (7-sonar robot), with uwr_gazebo sim.launch.py config:=gazebo_7sonar:
+"""Planar EKF on the Gazebo sim, with uwr_gazebo sim.launch.py config:=gazebo_<robot>:
 
-  ros2 launch kalman_filter ekf_planar_sim.launch.py
+  ros2 launch kalman_filter ekf_planar_sim.launch.py                          # 7-sonar robot
+  ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=5sonar            # 5-sonar robot (sim config:=gazebo_5sonar)
   ros2 launch kalman_filter ekf_planar_sim.launch.py use_no_sideslip:=true    # for a robot that only moves forward (zigzag_driver yaw:=true)
   ros2 launch kalman_filter ekf_planar_sim.launch.py use_sonar:=false         # IMU dead reckoning, a baseline
 
+robot (default 7sonar): which robot, 7sonar or 5sonar; picks the two settings files below.
 use_no_sideslip (default false): assume the robot does not move sideways.
 use_sonar (default true): false ignores the horizontal sonars, so the filter only integrates the IMU.
 gate_reset_count (default: the EKF yaml's): rejections in a row before recovery; 0 turns recovery off.
@@ -12,8 +14,11 @@ reference (default true): false does not start pool_reference, for replaying a b
   /pose_gt_sonar already (scripts/replay_ekf.py)
 Ground truth: both are recorded, and the analysis scores against the one named by
 truth_topic in the EKF yaml (default /pose_gt_sonar, as in the real pool):
-  /pose_gt_sonar  the sonar ground truth: pool_reference, from the three extra Ping1Ds
-                  and the reference IMU (an MTi, /imu_ref/data), independent of the EKF. It needs the heading within the reference
+  /pose_gt_sonar  the sonar ground truth: pool_reference, from the three extra Ping1Ds and a heading.
+                  7sonar: back and left Ping1Ds, heading from the reference IMU (an MTi, /imu_ref/data),
+                  independent of the EKF. 5sonar: front and right Ping1Ds, heading from the EKF's own
+                  BNO086 (/imu/data), so score only position against it, heading against /pose_gt_sim
+                  (set by the pool_reference section of ekf_sim_5sonar.yaml). It needs the heading within the reference
                   sonars' half beam width (12.5 deg) of 0 / 90 / 180 / 270, so use /pose_gt_sim for zigzag_driver yaw:=true.
   /pose_gt_sim    Gazebo's true pose (from uwr_gazebo sim.launch.py)
 
@@ -23,9 +28,11 @@ IMU, sonars, TF, clock and /run_in_progress from launch into kf_runs/ekf_sim_<da
 closes the bag, so each launch is one bag (runs restarted with reset-run share it).
 
 Settings come from two files:
-  kalman_filter/config/ekf_planar/ekf_sim_7sonar.yaml   the EKF: sonar topics and layout, sonar model
-  uwr_gazebo/config/gazebo_7sonar.yaml                  the sim: start pose (spawn) and sonar_max_range,
-                                                        so they are set in one place for both
+  kalman_filter/config/ekf_planar/ekf_sim_<robot>.yaml  the EKF: sonar topics and layout, sonar model;
+                                                        an optional pool_reference: section sets pool_reference
+  uwr_gazebo/config/gazebo_<robot>.yaml                 the sim: start pose (spawn), sonar_max_range and
+                                                        sonar_half_angle (and the 7-sonar robot's
+                                                        sonar_corner_angle), so they are set in one place for both
 """
 
 import math
@@ -34,62 +41,81 @@ import os
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
-def generate_launch_description():
+ROBOTS = ("7sonar", "5sonar")
+
+
+def make_nodes(context):
+    # The robot decides which files to read, so they are read here in Python.
+    robot = LaunchConfiguration("robot").perform(context)
+    if robot not in ROBOTS:
+        raise ValueError(f"robot:={robot}: use one of {', '.join(ROBOTS)}")
     params_file = os.path.join(
         get_package_share_directory("kalman_filter"),
         "config",
         "ekf_planar",
-        "ekf_sim_7sonar.yaml",
+        f"ekf_sim_{robot}.yaml",
     )
     with open(
         os.path.join(
-            get_package_share_directory("uwr_gazebo"), "config", "gazebo_7sonar.yaml"
+            get_package_share_directory("uwr_gazebo"), "config", f"gazebo_{robot}.yaml"
         )
     ) as f:
         sim = yaml.safe_load(f)
     with open(params_file) as f:
-        reset_count = yaml.safe_load(f)["/**"]["ros__parameters"]["gate_reset_count"]
+        ekf_yaml = yaml.safe_load(f)
 
-    corner = float(sim["sonar_corner_angle"])
-    # start pose, sonar range, beam width and the corner sonars' direction from the sim config (spawn is in the pool frame)
+    # start pose, sonar range and beam width from the sim config (spawn is in the pool frame)
     from_sim = {
         "init_x": float(sim["spawn"]["x"]),
         "init_y": float(sim["spawn"]["y"]),
         "init_psi": float(sim["spawn"]["yaw"]),
         "max_range": float(sim["sonar_max_range"]),
         "beam_half_angle": float(sim["sonar_half_angle"]),
-        # front, back, front left, front right, back left, back right (the order of range_topics)
-        "sonar_alpha": [0.0, math.pi, corner, -corner, math.pi - corner, corner - math.pi],
         "use_sim_time": True,
     }
+    if "sonar_corner_angle" in sim:
+        # 7-sonar robot: the corner sonars' direction too. Front, back, front left, front right,
+        # back left, back right (the order of range_topics). Other robots set sonar_alpha in their EKF yaml.
+        corner = float(sim["sonar_corner_angle"])
+        from_sim["sonar_alpha"] = [0.0, math.pi, corner, -corner, math.pi - corner, corner - math.pi]
     use_no_sideslip = ParameterValue(LaunchConfiguration("use_no_sideslip"), value_type=bool)
+    overrides = {
+        "use_no_sideslip": use_no_sideslip,
+        "use_sonar": ParameterValue(LaunchConfiguration("use_sonar"), value_type=bool)}
+    reset_count = LaunchConfiguration("gate_reset_count").perform(context)
+    if reset_count:                      # empty: keep the EKF yaml's
+        overrides["gate_reset_count"] = int(reset_count)
 
     ekf_planar_node = Node(
         package="kalman_filter",
         executable="ekf_planar_node",
         name="ekf_planar",
         output="screen",
-        parameters=[params_file, from_sim, {
-            "use_no_sideslip": use_no_sideslip,
-            "use_sonar": ParameterValue(LaunchConfiguration("use_sonar"), value_type=bool),
-            "gate_reset_count": ParameterValue(LaunchConfiguration("gate_reset_count"), value_type=int)}],
+        parameters=[params_file, from_sim, overrides],
     )
-    # the sonar ground truth (/pose_gt_sonar), from the three extra Ping1Ds, independent of the EKF
+    # the sonar ground truth (/pose_gt_sonar), from the three extra Ping1Ds; its sonars and heading
+    # source from the EKF yaml's pool_reference: section, if it has one, else the node's defaults
+    reference_params = (ekf_yaml.get("pool_reference") or {}).get("ros__parameters", {})
     reference = Node(
         package="kalman_filter",
         executable="pool_reference",
         output="screen",
-        parameters=[{"init_psi": from_sim["init_psi"], "use_sim_time": True,
+        parameters=[{**reference_params,
+                     "init_psi": from_sim["init_psi"], "use_sim_time": True,
                      "ref_beam_half_angle": float(sim["ref_sonar_half_angle"])}],
         condition=IfCondition(LaunchConfiguration("reference")),
     )
+    return [ekf_planar_node, reference]
+
+
+def generate_launch_description():
     recorder = Node(
         package="kalman_filter",
         executable="bag_recorder",
@@ -125,13 +151,16 @@ def generate_launch_description():
         "use_sonar", default_value="true",
         description="false: ignore the horizontal sonars (IMU dead reckoning, a baseline)")
     reset_argument = DeclareLaunchArgument(
-        "gate_reset_count", default_value=str(reset_count),
-        description="rejected sonar readings in a row before the EKF recovers; 0: never")
+        "gate_reset_count", default_value="",
+        description="rejected sonar readings in a row before the EKF recovers; 0: never; empty: the EKF yaml's")
+    robot_argument = DeclareLaunchArgument(
+        "robot", default_value="7sonar",
+        description="which robot: 7sonar or 5sonar (picks ekf_sim_<robot>.yaml and gazebo_<robot>.yaml)")
     bag_argument = DeclareLaunchArgument(
         "bag_dir", default_value=os.path.join(os.environ.get("PIXI_PROJECT_ROOT", os.getcwd()), "kf_runs"),
         description="folder the bag is recorded into")
     reference_argument = DeclareLaunchArgument(
         "reference", default_value="true",
         description="false: do not start pool_reference (replaying a bag that has /pose_gt_sonar)")
-    return LaunchDescription([argument, sonar_argument, reset_argument, bag_argument, reference_argument,
-                              ekf_planar_node, reference, recorder])
+    return LaunchDescription([robot_argument, argument, sonar_argument, reset_argument, bag_argument,
+                              reference_argument, OpaqueFunction(function=make_nodes), recorder])

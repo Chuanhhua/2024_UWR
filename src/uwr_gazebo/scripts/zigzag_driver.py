@@ -80,8 +80,9 @@ Ornstein-Uhlenbeck angle with std pitch_roll_noise. It is applied as the torque 
 holds the robot at that angle against its buoyancy (pitch_roll_stiffness), and nothing
 corrects it: the robot has no roll or pitch control.
 
-Settings: the ROS parameters yaw (above) and seed (default: the yaml's), and the zigzag_driver: section of
-uwr_gazebo config/gazebo_7sonar.yaml (legs, leg_time, speed, the disturbances
+Settings: the ROS parameters yaw (above), seed (default: the yaml's) and config (default
+gazebo_7sonar; -p config:=gazebo_5sonar for the 5-sonar sim), and the zigzag_driver: section of
+uwr_gazebo config/<config>.yaml (legs, leg_time, speed, the disturbances
 and their seed); edit the yaml to change those.
 That section also holds the motion profile, the safety stop, the pool size and
 the robot model for the feed-forward (keep those matched to the world and URDF).
@@ -105,7 +106,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 
 ENTITY = Entity(name='uwr::base_link_gt', type=Entity.LINK)
-CONFIG = 'gazebo_7sonar'          # uwr_gazebo/config/<CONFIG>.yaml, section zigzag_driver:
+CONFIG = 'gazebo_7sonar'          # default of the config parameter: uwr_gazebo/config/<config>.yaml, section zigzag_driver:
 
 
 def wrap(a):
@@ -130,7 +131,9 @@ class ZigZag(Node):
     def __init__(self):
         """Read the zigzag_driver: settings and set up the publishers, truth input and timer."""
         super().__init__('zigzag_driver')
-        with open(os.path.join(get_package_share_directory('uwr_gazebo'), 'config', CONFIG + '.yaml')) as f:
+        # ROS parameter; the sim config whose zigzag_driver: section to read (match the sim's config:=)
+        config = self.declare_parameter('config', CONFIG).value
+        with open(os.path.join(get_package_share_directory('uwr_gazebo'), 'config', config + '.yaml')) as f:
             cfg = yaml.safe_load(f)['zigzag_driver']
 
         # ROS parameter; true: turn to face each leg, false: hold the start heading

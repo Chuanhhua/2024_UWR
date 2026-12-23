@@ -1,0 +1,198 @@
+# Gazebo sim with the 5-sonar robot (uwr_5sonar.urdf.xacro), for the zig-zag run: one EKF
+# sonar on each side pointing straight out, plus one down; reference Ping1Ds front, right
+# and down. The planar EKF (ekf_planar_sim.launch.py robot:=5sonar, with kalman_filter
+# config/ekf_planar/ekf_sim_5sonar.yaml) reads spawn, sonar_max_range and sonar_half_angle
+# from here too, so they are set once:
+#   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_5sonar
+#   ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=5sonar
+# Everything not about the sonar layout is the same as gazebo_7sonar.yaml.
+# Not ROS parameters: the launch files read this file to decide what to start.
+
+robot: uwr_5sonar.urdf.xacro       # robot model, in uwr_description/urdf
+sonar_max_range: 8.0               # farthest echo the EKF's five sonars report [m] (DYP-L08: 5 - 800 cm, 40 kHz); also the EKF's max_range
+ref_sonar_max_range: 100.0         # range of the three extra Ping1Ds (front, right, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them.
+                                   # Their 25 deg beam reaches the 2 m deep pool's floor ~8 m out, so the front and right walls must be closer than that
+sonar_half_angle: 0.130900         # half the beam width of the EKF's sonars (the four planar ones and the down one) [rad] (0.1309 = 7.5 deg, a 15 deg beam); also the EKF's beam_half_angle
+                                   # DYP-L08: 15 deg beam (the 8-800 cm L08B is 25 deg), from DYP's L08 / L08B listing; the -dB edge it is measured at is not given
+ref_sonar_half_angle: 0.218166     # half the reference sonars' beam width [rad] (0.218166 = 12.5 deg, a 25 deg beam); the sonar ground truth drops out when a beam is more than this off square to its wall
+sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
+sonars: [sonar_front, sonar_back, sonar_left, sonar_right, sonar_down,   # the sonars it converts (its default is the 7-sonar robot's)
+         sonar_ref_front, sonar_ref_right, sonar_ref_down]
+
+spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose.
+                                   # PLACEHOLDER, copied from gazebo_7sonar: the run area is not chosen yet. Here the front and right
+                                   # reference sonars face walls ~19-24 m and ~11-14 m away, past the floor, so /pose_gt_sonar stays empty
+  x: 1.0                           # across the pool, from the left wall [m] (the zig-zag start; at 0.5 the current and sway pushed the robot to 0.15 m from the wall, where the side sonars fail)
+  y: 0.5                           # along the pool, from the bottom wall [m]
+  # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
+  yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
+noise:                             # sensor noise and bad sonar readings added by the sim; keep the EKF's own sigmas at or above the stds
+  # DYP-L08 accuracy: (10 mm + 0.3% of range): 1.1 cm at 0.5 m, 1.6 cm at 2 m, 2.2 cm at 4 m, 3.4 cm at 8 m.
+  # Gazebo's noise is one std for every range, on each of a sonar's 25 rays; a reading is the nearest ray,
+  # which keeps about that std but reads ~1 std short (measured: 1 cm per ray gave 0.9 cm std, -0.9 cm mean)
+  sonar_std: 0.02                  # EKF sonars' (DYP-L08) range noise, std [m], on every ray: its accuracy at ~3-4 m, mid working range
+  ref_sonar_std: 0.01              # reference Ping1Ds' range noise, std [m], on every ray (they are not DYPs; as before)
+  # IMU: a SparkFun BNO086 (the real robot's), read as calibrated gyro + accelerometer, orientation from
+  # its Game Rotation Vector (gyro + accel, no magnetometer). Its raw sensors are Bosch BMF055-family
+  # (BNO080 datasheet 6.6); typical noise density gyro 0.014 deg/s/sqrt(Hz), accel 150 ug/sqrt(Hz);
+  # at 100 Hz that is 0.0024 rad/s and 0.015 m/s^2 std. (Was an MPU-6050: 0.005 deg/s/sqrt(Hz), 400 ug/sqrt(Hz).)
+  imu_gyro_std: 0.0025             # IMU gyro noise, std [rad/s], each axis (2x the MPU's: the Bosch gyro is noisier)
+  imu_accel_std: 0.015             # IMU accelerometer noise, std [m/s^2], each axis (the Bosch accel is quieter)
+  imu_gyro_bias: 0.002             # IMU gyro bias [rad/s] (0.11 deg/s), each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_gyro_bias).
+                                   # Residual after the BNO's own zero-rate-offset calibration; uncalibrated it is up to ~1 deg/s
+  imu_accel_bias: 0.05             # IMU accelerometer bias [m/s^2], each axis; constant for a run, sign random per axis (Gazebo); the EKF measures it at the start (measure_accel_bias)
+  # Bias drift during the run, which the start measurement cannot remove: Gazebo's dynamic_bias_stddev,
+  # a first-order Gauss-Markov bias. Measured in a still sim, it acts as a random walk: over t << tau
+  # the bias moves about drift * sqrt(t) (and settles at a std of drift * sqrt(tau / 2)).
+  # Gyro: from the BNO080/086 datasheet's Game Rotation Vector heading drift, 0.5 deg/min (6.7). A bias random
+  # walk q gives a heading error of q * t^1.5 / sqrt(3); 0.5 deg at 60 s gives q = 3.3e-5 rad/s/sqrt(s).
+  # Accel: not in the datasheet, an estimate (~1 mg over a 100 s run). Measure the real IMU (Allan variance) to replace both.
+  imu_gyro_bias_drift: 0.00004     # gyro bias random walk [rad/s/sqrt(s)], each axis (a little above 3.3e-5); keep the EKF's gyro_bias_walk at or above it
+  imu_accel_bias_drift: 0.001      # accel bias random walk [m/s^2/sqrt(s)], each axis
+  imu_bias_drift_tau: 300.0        # correlation time of both drifts [s] (also the reference IMU's)
+  # Reference IMU, an Xsens MTi-630-class sensor (the 7-sonar robot's pool_reference heading; here only recorded; the EKF does not use it).
+  # Datasheet: gyro 0.007 deg/s/sqrt(Hz), accel 60 ug/sqrt(Hz), gyro bias stability 8 deg/h
+  ref_imu_gyro_std: 0.0012         # gyro noise, std [rad/s] (0.007 deg/s/sqrt(Hz) at 100 Hz)
+  ref_imu_accel_std: 0.006         # accel noise, std [m/s^2] (60 ug/sqrt(Hz) at 100 Hz)
+  ref_imu_gyro_bias: 0.002         # constant gyro bias [rad/s]; measured at the start, like the BNO's
+  ref_imu_accel_bias: 0.005        # constant accel bias [m/s^2] (~0.5 mg, factory calibrated)
+  ref_imu_gyro_bias_drift: 0.000003   # gyro bias random walk [rad/s/sqrt(s)]: ~0.002 deg/s over 100 s (8 deg/h class)
+  ref_imu_accel_bias_drift: 0.00002   # accel bias random walk [m/s^2/sqrt(s)]
+
+  sonar_dropout: 0.05              # probability a sonar reading is lost (no echo, published as +inf)
+  sonar_outlier: 0.02              # probability a sonar reading is a spurious echo (random range, min to max)
+  sonar_seed: 0                    # random seed for the dropouts and outliers, so a run can be repeated
+
+# Gazebo's IMU orientation is the exact pose; each emulator republishes an IMU with the
+# orientation computed from its own gyro and accelerometer (yaw: integrated gyro, no
+# magnetometer), as the real chip does. See uwr_gazebo scripts/imu_emulator.py
+imu_emulators:
+  - {input_topic: /imu/raw, output_topic: /imu/data}             # the BNO086: the EKF's IMU, and pool_reference's heading
+  - {input_topic: /imu_ref/raw, output_topic: /imu_ref/data,     # the MTi: recorded, but pool_reference uses the BNO086 here;
+     bias_duration: 10.0}                                       # a longer still window: its bias error sets the reference heading drift
+
+zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its own ROS parameters are yaw, seed and config)
+  legs: 4                          # number of legs, alternating leg_angle / 180 - leg_angle, with a turn between them if run with yaw:=true
+  leg_time: 8.5                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.0 m (was 7.0: 2.25 m)
+  leg_angle: 20.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
+                                   # leg * sin(leg_angle) up the pool and leg * cos(leg_angle) across: 3.0 m legs at 20 deg (was 30)
+                                   # span x 1.0 - 3.8 m and end ~4.6 m from the back wall, inside what the EKF's 6 m sonars cover
+                                   # (x within ~4.2 m of the left wall, y within ~6 m of the back wall); outside it the EKF diverges.
+                                   # Written for the 7-sonar robot (6 m corner sonars); redo with the 5-sonar run area
+  speed: 0.5                       # speed along the leg, through the water [m/s]
+  accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
+  yaw_rate: 45.0                   # turn rate [deg/s]
+  yaw_accel: 60.0                  # turn rate ramp [deg/s^2]
+  wall_margin: 0.1                 # safety stop: end the run when the robot centre is this close to a wall [m]
+  turn_margin: 0.8                 # turn back: cut a leg short (smooth stop, then the next leg) when it would end this close to a wall [m] (0 = off)
+  turn_x_max: 4.0                  # turn back too when an outward leg would end farther than this from the left wall [m], where the side sonars lose it
+  pool_width: 15.0                 # pool size across, for the safety stop [m] (match the Gazebo world)
+  pool_length: 25.0                # pool size along, for the safety stop [m] (match the Gazebo world)
+  mass: 2.9                        # feed-forward robot mass [kg] (match uwr_5sonar.urdf.xacro)
+  drag: 10.0                       # feed-forward linear drag [N per m/s] (match uwr_5sonar.urdf.xacro)
+  yaw_drag: 1.0                    # feed-forward yaw drag [N m per rad/s] (match uwr_5sonar.urdf.xacro)
+  kv: 20.0                         # velocity feedback gain [N per m/s]
+  kw: 2.0                          # yaw-rate feedback gain [N m per rad/s]
+  sway_noise: 0.05                 # disturbance: random sideways water velocity, std [m/s] (0 = off), turbulence / tether tugs
+  sway_noise_tau: 2.0              # how slowly that sideways velocity wanders [s]
+  surge_noise: 0.05                # disturbance: random forward water velocity, std [m/s] (0 = off); with sway_noise, turbulence with no preferred direction
+  surge_noise_tau: 2.0             # how slowly that forward velocity wanders [s]
+  yaw_noise: 20.0                  # disturbance: random water rotation rate, std [deg/s] (0 = off); at 20 the heading wanders ~12 deg std (the sonar ground truth drops out past 12.5 deg, ref_sonar_half_angle)
+  yaw_noise_tau: 1.0               # how slowly that rotation wanders [s]
+  pitch_roll_noise: 5.0            # disturbance: random roll and pitch, std of each [deg] (0 = off)
+  pitch_roll_noise_tau: 1.0        # how slowly the roll and pitch wander [s]
+  pitch_roll_stiffness: 2.85       # torque that tilts the robot by 1 rad against its buoyancy [N m] (measured in the sim; match uwr_5sonar.urdf.xacro)
+  current_noise: 0.05              # disturbance: random water current, std per pool axis [m/s] (0 = off), zero mean, both ways
+  current_noise_tau: 20.0          # how slowly the current wanders [s] (much slower than the sway noise)
+  seed: 0                          # random seed for sway_noise, surge_noise, yaw_noise, pitch_roll_noise and current_noise, so a noisy run can be repeated
+
+bridge:                            # ROS-Gazebo bridge (parameter_bridge format; sim.launch.py writes it to a temp file): every topic crossing
+  - ros_topic_name: /clock
+    gz_topic_name: /clock
+    ros_type_name: rosgraph_msgs/msg/Clock
+    gz_type_name: gz.msgs.Clock
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /imu/raw         # orientation exact; imu_emulator makes /imu/data
+    gz_topic_name: /imu
+    ros_type_name: sensor_msgs/msg/Imu
+    gz_type_name: gz.msgs.IMU
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /imu_ref/raw     # the reference MTi; imu_emulator makes /imu_ref/data
+    gz_topic_name: /imu_ref
+    ros_type_name: sensor_msgs/msg/Imu
+    gz_type_name: gz.msgs.IMU
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_front
+    gz_topic_name: /sonar/sonar_front
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_back
+    gz_topic_name: /sonar/sonar_back
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_left
+    gz_topic_name: /sonar/sonar_left
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_right
+    gz_topic_name: /sonar/sonar_right
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_down
+    gz_topic_name: /sonar/sonar_down
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_ref_front
+    gz_topic_name: /sonar/sonar_ref_front
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_ref_right
+    gz_topic_name: /sonar/sonar_ref_right
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /sonar/sonar_ref_down
+    gz_topic_name: /sonar/sonar_ref_down
+    ros_type_name: sensor_msgs/msg/LaserScan
+    gz_type_name: gz.msgs.LaserScan
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /world/pool/wrench/persistent   # forces on the robot (zigzag_driver); they ADD UP until cleared, so it sends only changes
+    gz_topic_name: /world/pool/wrench/persistent
+    ros_type_name: ros_gz_interfaces/msg/EntityWrench
+    gz_type_name: gz.msgs.EntityWrench
+    direction: ROS_TO_GZ
+
+  - ros_topic_name: /world/pool/wrench/clear
+    gz_topic_name: /world/pool/wrench/clear
+    ros_type_name: ros_gz_interfaces/msg/Entity
+    gz_type_name: gz.msgs.Entity
+    direction: ROS_TO_GZ
+
+  - ros_topic_name: /tf
+    gz_topic_name: /model/uwr/pose
+    ros_type_name: tf2_msgs/msg/TFMessage
+    gz_type_name: gz.msgs.Pose_V
+    direction: GZ_TO_ROS
+
+  - ros_topic_name: /pose_gt_sim     # Gazebo's true pose: zigzag_driver steers by it, the analysis can score against it
+    gz_topic_name: /model/uwr/odometry
+    ros_type_name: nav_msgs/msg/Odometry
+    gz_type_name: gz.msgs.Odometry
+    direction: GZ_TO_ROS

@@ -1,6 +1,7 @@
 # Shared body of the zellij sessions. Not run directly: sourced by
 #   scripts/deploy_sim_3sonar.sh    3-sonar sim + kf_3dof
 #   scripts/deploy_sim_7sonar.sh    7-sonar sim + planar EKF + zig-zag driver
+#   scripts/deploy_sim_5sonar.sh    5-sonar sim + planar EKF + zig-zag driver
 #   scripts/deploy_real_7sonar.sh   real 7-sonar robot + planar EKF + bag recording
 # after they set SESSION and PREFILL (pane name -> command to type into it), and
 # optionally LAYOUT (a zellij layout file; default zellij/sim.kdl).
