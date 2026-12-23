@@ -98,7 +98,8 @@ public:
 
     // Recovery from a lost filter. When one sonar is gated this many times in a
     // row AND those readings agree with each other (their innovations span at
-    // most gate_reset_spread), assume the filter is wrong rather than the sonar:
+    // most gate_reset_spread about a straight-line fit, so a steady ramp from a
+    // velocity error counts as agreeing), assume the filter is wrong rather than the sonar:
     // widen the uncertainty by the sigmas below and apply that reading ungated.
     // Position and velocity are widened only along the direction that sonar
     // measures (the wall's normal), so a side-wall sonar leaves the along-wall
@@ -106,7 +107,7 @@ public:
     // Readings that scatter (random outliers) never trigger it.
     // gate_reset_count 0 disables recovery; gate_reset_spread 0 skips the agreement check.
     int gate_reset_count = 20;      // 1 s at 20 Hz
-    double gate_reset_spread = 0.2; // [m] max - min of the gated innovations that still counts as agreeing
+    double gate_reset_spread = 0.2; // [m] max - min of the gated innovations about their line fit that still counts as agreeing
     double reset_pos_sigma = 0.5;   // [m] added to position, towards the wall
     double reset_psi_sigma = 0.087; // [rad] added to heading (5 deg)
     double reset_vel_sigma = 0.1;   // [m/s] added to velocity, towards the wall

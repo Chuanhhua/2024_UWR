@@ -461,6 +461,27 @@ TEST(EkfPlanarRecovery, ScatteredBadReadingsNeverTriggerRecovery)
     EXPECT_EQ(ekf.update_sonar(BACK_LEFT, h), EkfPlanar::SonarResult::Used);  // a good reading still gets through
 }
 
+// A filter with a velocity error sees its gated innovations ramp steadily, well past
+// gate_reset_spread end to end. They still lie on a line, so they count as agreeing
+// and recovery triggers (seeds 60 and 120 of the turn-back batch stayed lost without this).
+TEST(EkfPlanarRecovery, SteadyRampOfInnovationsTriggersRecovery)
+{
+    EkfPlanar::Params p = pool_params();
+    p.walls = {{1, 0, 0}};
+    EkfPlanar ekf(p), truth_model(p);
+    const EkfPlanar::State truth = make_state(1.0, 5.0, 45 * kDeg);
+    ekf.init(truth, EkfPlanar::Cov::Identity() * 1e-4);
+
+    double h;
+    ASSERT_EQ(truth_model.sonar_model(truth, BACK_LEFT, h), EkfPlanar::SonarResult::Used);
+    const double step = 0.03;  // [m] per reading: 0.57 m end to end over 20 readings
+    ASSERT_GT(step * (p.gate_reset_count - 1), p.gate_reset_spread);
+    for (int i = 0; i < p.gate_reset_count - 1; ++i)
+        ASSERT_EQ(ekf.update_sonar(BACK_LEFT, h + 0.3 + step * i), EkfPlanar::SonarResult::Gated) << "reading " << i;
+    EXPECT_EQ(ekf.update_sonar(BACK_LEFT, h + 0.3 + step * (p.gate_reset_count - 1)),
+              EkfPlanar::SonarResult::Recovered);
+}
+
 // With the agreement check off (gate_reset_spread 0), the same junk forces a
 // recovery after gate_reset_count rejections: the old behaviour.
 TEST(EkfPlanarRecovery, SpreadCheckOffRecoversOnAnyRun)

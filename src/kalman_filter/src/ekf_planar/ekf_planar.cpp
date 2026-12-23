@@ -384,10 +384,36 @@ EkfPlanar::SonarResult EkfPlanar::range_update(std::deque<double> &streak, doubl
   {
     return SonarResult::Gated; // not enough rejections in a row yet
   }
-  const auto [lo, hi] = std::minmax_element(streak.begin(), streak.end());
-  if (ekf_params_.gate_reset_spread > 0.0 && *hi - *lo > ekf_params_.gate_reset_spread)
+  // Agreement is judged about a straight line through the run, not about its mean: a filter
+  // with a velocity error sees its innovations ramp steadily, and that ramp is as much a
+  // sign of a lost filter as a constant offset. Scattered junk stays scattered about any line.
+  if (ekf_params_.gate_reset_spread > 0.0)
   {
-    return SonarResult::Gated; // they disagree with each other: blame the sonar, not the filter
+    const double n = static_cast<double>(streak.size());
+    const double i_mean = (n - 1.0) / 2.0;
+    double y_mean = 0.0;
+    for (double y : streak)
+    {
+      y_mean += y / n;
+    }
+    double sxy = 0.0, sxx = 0.0;
+    for (size_t i = 0; i < streak.size(); ++i)
+    {
+      sxy += (i - i_mean) * (streak[i] - y_mean);
+      sxx += (i - i_mean) * (i - i_mean);
+    }
+    const double slope = sxy / sxx; // innovation change per reading
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (size_t i = 0; i < streak.size(); ++i)
+    {
+      const double residual = streak[i] - y_mean - slope * (i - i_mean);
+      lo = std::min(lo, residual);
+      hi = std::max(hi, residual);
+    }
+    if (hi - lo > ekf_params_.gate_reset_spread)
+    {
+      return SonarResult::Gated; // they disagree with each other: blame the sonar, not the filter
+    }
   }
 
   // Lost: admit more uncertainty, then take this reading without the gate.
