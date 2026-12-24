@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # zellij session for the 5-sonar sim with the planar EKF and the zig-zag run.
 # Same as deploy_sim_7sonar.sh, with the 5-sonar robot (uwr_5sonar.urdf.xacro: one EKF
-# sonar per side, reference Ping1Ds front and right). Types (without pressing Enter):
+# sonar per side, reference Ping1Ds back and left). Types (without pressing Enter):
 #   sim      the Gazebo pool sim: 5-sonar robot (8 m DYP-L08 sonars) at the zig-zag start
 #   kf       the planar EKF, starting at the same pose; set use_no_sideslip:=true
 #            when the driver runs with yaw:=true (false suits yaw:=false, which strafes)

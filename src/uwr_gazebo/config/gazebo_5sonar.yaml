@@ -1,6 +1,6 @@
 # Gazebo sim with the 5-sonar robot (uwr_5sonar.urdf.xacro), for the zig-zag run: one EKF
-# sonar on each side pointing straight out, plus one down; reference Ping1Ds front, right
-# and down. The planar EKF (ekf_planar_sim.launch.py robot:=5sonar, with kalman_filter
+# sonar on each side pointing straight out, plus one down; reference Ping1Ds back, left
+# and down (as on the 7-sonar robot). The planar EKF (ekf_planar_sim.launch.py robot:=5sonar, with kalman_filter
 # config/ekf_planar/ekf_sim_5sonar.yaml) reads spawn, sonar_max_range and sonar_half_angle
 # from here too, so they are set once:
 #   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_5sonar
@@ -10,18 +10,17 @@
 
 robot: uwr_5sonar.urdf.xacro       # robot model, in uwr_description/urdf
 sonar_max_range: 8.0               # farthest echo the EKF's five sonars report [m] (DYP-L08: 5 - 800 cm, 40 kHz); also the EKF's max_range
-ref_sonar_max_range: 100.0         # range of the three extra Ping1Ds (front, right, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them.
-                                   # Their 25 deg beam reaches the 2 m deep pool's floor ~8 m out, so the front and right walls must be closer than that
+ref_sonar_max_range: 100.0         # range of the three extra Ping1Ds (back, left, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them.
+                                   # Their 25 deg beam reaches the 2 m deep pool's floor ~8 m out, so the back and left walls must be closer than that
 sonar_half_angle: 0.130900         # half the beam width of the EKF's sonars (the four planar ones and the down one) [rad] (0.1309 = 7.5 deg, a 15 deg beam); also the EKF's beam_half_angle
                                    # DYP-L08: 15 deg beam (the 8-800 cm L08B is 25 deg), from DYP's L08 / L08B listing; the -dB edge it is measured at is not given
 ref_sonar_half_angle: 0.218166     # half the reference sonars' beam width [rad] (0.218166 = 12.5 deg, a 25 deg beam); the sonar ground truth drops out when a beam is more than this off square to its wall
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 sonars: [sonar_front, sonar_back, sonar_left, sonar_right, sonar_down,   # the sonars it converts (its default is the 7-sonar robot's)
-         sonar_ref_front, sonar_ref_right, sonar_ref_down]
+         sonar_ref_back, sonar_ref_left, sonar_ref_down]
 
 spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose.
-                                   # PLACEHOLDER, copied from gazebo_7sonar: the run area is not chosen yet. Here the front and right
-                                   # reference sonars face walls ~19-24 m and ~11-14 m away, past the floor, so /pose_gt_sonar stays empty
+                                   # The 7-sonar robot's zig-zag start: the back and left reference sonars face walls 0.5-6 m and 0.5-4 m away
   x: 1.0                           # across the pool, from the left wall [m] (the zig-zag start; at 0.5 the current and sway pushed the robot to 0.15 m from the wall, where the side sonars fail)
   y: 0.5                           # along the pool, from the bottom wall [m]
   # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
@@ -155,14 +154,14 @@ bridge:                            # ROS-Gazebo bridge (parameter_bridge format;
     gz_type_name: gz.msgs.LaserScan
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /sonar/sonar_ref_front
-    gz_topic_name: /sonar/sonar_ref_front
+  - ros_topic_name: /sonar/sonar_ref_back
+    gz_topic_name: /sonar/sonar_ref_back
     ros_type_name: sensor_msgs/msg/LaserScan
     gz_type_name: gz.msgs.LaserScan
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /sonar/sonar_ref_right
-    gz_topic_name: /sonar/sonar_ref_right
+  - ros_topic_name: /sonar/sonar_ref_left
+    gz_topic_name: /sonar/sonar_ref_left
     ros_type_name: sensor_msgs/msg/LaserScan
     gz_type_name: gz.msgs.LaserScan
     direction: GZ_TO_ROS

@@ -16,7 +16,7 @@ Ground truth: both are recorded, and the analysis scores against the one named b
 truth_topic in the EKF yaml (default /pose_gt_sonar, as in the real pool):
   /pose_gt_sonar  the sonar ground truth: pool_reference, from the three extra Ping1Ds and a heading.
                   7sonar: back and left Ping1Ds, heading from the reference IMU (an MTi, /imu_ref/data),
-                  independent of the EKF. 5sonar: front and right Ping1Ds, heading from the EKF's own
+                  independent of the EKF. 5sonar: back and left Ping1Ds too, heading from the EKF's own
                   BNO086 (/imu/data), so score only position against it, heading against /pose_gt_sim
                   (set by the pool_reference section of ekf_sim_5sonar.yaml). It needs the heading within the reference
                   sonars' half beam width (12.5 deg) of 0 / 90 / 180 / 270, so use /pose_gt_sim for zigzag_driver yaw:=true.

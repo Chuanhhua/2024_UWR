@@ -71,13 +71,13 @@
 
 # The sonar ground truth (/pose_gt_sonar). ekf_planar_sim.launch.py passes this section to
 # pool_reference (the EKF ignores it); the 7-sonar config has none, so it keeps the node's defaults
-# (back and left reference sonars, the MTi's heading).
+# (back and left reference sonars, the MTi's heading). Same sonars here; only the heading differs.
 pool_reference:
   ros__parameters:
-    ref_range_topics: [/sonar/sonar_ref_front/range, /sonar/sonar_ref_right/range]  # the two planar reference Ping1Ds
-    ref_ox: [0.15, 0.0]                         # their mount position along the body x axis [m]
-    ref_oy: [0.0, -0.15]                        # along the body y axis [m]
-    ref_alpha: [0.0, -1.5707963267948966]       # beam direction from the body x axis [rad]: front 0, right -90 deg
+    ref_range_topics: [/sonar/sonar_ref_back/range, /sonar/sonar_ref_left/range]  # the two planar reference Ping1Ds
+    ref_ox: [-0.15, 0.0]                        # their mount position along the body x axis [m]
+    ref_oy: [0.0, 0.15]                         # along the body y axis [m]
+    ref_alpha: [3.141592653589793, 1.5707963267948966]  # beam direction from the body x axis [rad]: back 180, left 90 deg
     ref_imu_topic: /imu/data                    # heading from the BNO086 (the EKF's IMU), not the MTi: it only decides which
                                                 # walls the beams face and when they are square to them, which moves x / y by mm,
                                                 # but it makes /pose_gt_sonar's heading the EKF's own gyro: do not score heading against it
