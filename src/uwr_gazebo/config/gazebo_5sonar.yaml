@@ -1,6 +1,6 @@
 # Gazebo sim with the 5-sonar robot (uwr_5sonar.urdf.xacro), for the zig-zag run: one EKF
-# sonar on each side pointing straight out, plus one down; reference Ping1Ds back, left
-# and down (as on the 7-sonar robot). The planar EKF (ekf_planar_sim.launch.py robot:=5sonar, with kalman_filter
+# sonar on each side pointing straight out, plus one down; reference Ping1Ds front, right
+# and down. The planar EKF (ekf_planar_sim.launch.py robot:=5sonar, with kalman_filter
 # config/ekf_planar/ekf_sim_5sonar.yaml) reads spawn, sonar_max_range and sonar_half_angle
 # from here too, so they are set once:
 #   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_5sonar
@@ -10,17 +10,38 @@
 
 robot: uwr_5sonar.urdf.xacro       # robot model, in uwr_description/urdf
 sonar_max_range: 8.0               # farthest echo the EKF's five sonars report [m] (DYP-L08: 5 - 800 cm, 40 kHz); also the EKF's max_range
-ref_sonar_max_range: 100.0         # range of the three extra Ping1Ds (back, left, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them.
-                                   # Their 25 deg beam reaches the 2 m deep pool's floor ~8 m out, so the back and left walls must be closer than that
+ref_sonar_max_range: 100.0         # range of the three extra Ping1Ds (front, right, down) that measure the sonar ground truth (/pose_gt_sonar); the EKF does not use them.
+                                   # Their 25 deg beam reaches the floor ~8 m out and a side wall even sooner, but they report the strongest echo (echo_model below), not the nearest
 sonar_half_angle: 0.130900         # half the beam width of the EKF's sonars (the four planar ones and the down one) [rad] (0.1309 = 7.5 deg, a 15 deg beam); also the EKF's beam_half_angle
                                    # DYP-L08: 15 deg beam (the 8-800 cm L08B is 25 deg), from DYP's L08 / L08B listing; the -dB edge it is measured at is not given
 ref_sonar_half_angle: 0.218166     # half the reference sonars' beam width [rad] (0.218166 = 12.5 deg, a 25 deg beam); the sonar ground truth drops out when a beam is more than this off square to its wall
 sonar_converter: scan_to_range     # turns the sonar LaserScans into one sensor_msgs/Range per sonar, for the filter
 sonars: [sonar_front, sonar_back, sonar_left, sonar_right, sonar_down,   # the sonars it converts (its default is the 7-sonar robot's)
-         sonar_ref_back, sonar_ref_left, sonar_ref_down]
+         sonar_ref_front, sonar_ref_right, sonar_ref_down]
+
+echo_model:                        # scan_to_range reports the STRONGEST echo of these sonars, computed from the pool's geometry and the true
+                                   # pose, instead of the nearest ray (see its docstring): a wall square to the beam beats a floor or side
+                                   # wall it only grazes, as with the real Ping (Blue Robotics: range from "the strongest echo")
+  sonars: [sonar_ref_front, sonar_ref_right]   # the planar reference Ping1Ds (the down one keeps the nearest ray: the floor is square to it)
+  pool_width: 15.0                 # the pool box [m] (match the Gazebo world)
+  pool_length: 25.0
+  pool_depth: 2.0
+  wall_loss: -3.0                  # specular reflection loss of the walls and the floor [dB] (hard tiled concrete: most of the energy comes back)
+  floor_loss: -3.0
+  surface_loss: 0.0                # the water surface reflects all of it (but is never square to a horizontal beam)
+  wall_mu: -35.0                   # Lambert backscatter strength of the walls and the floor [dB]: smooth tiles, below the ~-27 dB of a rough seabed
+  floor_mu: -35.0
+  surface_mu: -50.0                # calm water surface: hardly any backscatter
+  noise_frac: 0.0015               # range noise std as a fraction of the range: the Ping's resolution is 0.5 % of range (a step of its
+                                   # 200-sample echo profile), and rounding to it has a std of 0.5 % / sqrt(12) = 0.14 % (3.6 cm at 24 m)
+  noise_min: 0.01                  # but at least this [m]
+  sound_speed_error: 0.0           # std of a per-run scale error on every range: the sonar's assumed sound speed against the water's
+                                   # (~0.2 % per deg C). 0: the Ping's speed of sound is set from the water temperature (or against a
+                                   # tape-measured distance) each session; what is left (~0.1 %) is below the noise above.
+                                   # 0.0025 (95 % within +-0.5 %, ~+-2.5 deg C unknown) for an uncalibrated worst case
 
 spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose.
-                                   # The 7-sonar robot's zig-zag start: the back and left reference sonars face walls 0.5-6 m and 0.5-4 m away
+                                   # From the zig-zag start the front and right reference sonars face walls 18-24.5 m and 11-14 m away
   x: 1.0                           # across the pool, from the left wall [m] (the zig-zag start; at 0.5 the current and sway pushed the robot to 0.15 m from the wall, where the side sonars fail)
   y: 0.5                           # along the pool, from the bottom wall [m]
   # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
@@ -30,7 +51,7 @@ noise:                             # sensor noise and bad sonar readings added b
   # Gazebo's noise is one std for every range, on each of a sonar's 25 rays; a reading is the nearest ray,
   # which keeps about that std but reads ~1 std short (measured: 1 cm per ray gave 0.9 cm std, -0.9 cm mean)
   sonar_std: 0.02                  # EKF sonars' (DYP-L08) range noise, std [m], on every ray: its accuracy at ~3-4 m, mid working range
-  ref_sonar_std: 0.01              # reference Ping1Ds' range noise, std [m], on every ray (they are not DYPs; as before)
+  ref_sonar_std: 0.01              # reference Ping1Ds' range noise, std [m], on every ray (they are not DYPs); only the down one uses it: echo_model sets the planar ones'
   # IMU: a SparkFun BNO086 (the real robot's), read as calibrated gyro + accelerometer, orientation from
   # its Game Rotation Vector (gyro + accel, no magnetometer). Its raw sensors are Bosch BMF055-family
   # (BNO080 datasheet 6.6); typical noise density gyro 0.014 deg/s/sqrt(Hz), accel 150 ug/sqrt(Hz);
@@ -72,19 +93,18 @@ imu_emulators:
 
 zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; its own ROS parameters are yaw, seed and config)
   legs: 4                          # number of legs, alternating leg_angle / 180 - leg_angle, with a turn between them if run with yaw:=true
-  leg_time: 8.5                    # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.0 m (was 7.0: 2.25 m)
-  leg_angle: 20.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
-                                   # leg * sin(leg_angle) up the pool and leg * cos(leg_angle) across: 3.0 m legs at 20 deg (was 30)
-                                   # span x 1.0 - 3.8 m and end ~4.6 m from the back wall, inside what the EKF's 6 m sonars cover
-                                   # (x within ~4.2 m of the left wall, y within ~6 m of the back wall); outside it the EKF diverges.
-                                   # Written for the 7-sonar robot (6 m corner sonars); redo with the 5-sonar run area
+  leg_time: 9.42                   # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.46 m
+  leg_angle: 30.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
+                                   # leg * cos(leg_angle) across and leg * sin(leg_angle) up the pool: 3.46 m legs at 30 deg go 3.0 m across and 1.73 m up,
+                                   # so from the (1.0, 0.5) start the 4 legs span x 1.0 - 4.0 m and end ~7.4 m up, inside the 8 x 8 m corner that the
+                                   # DYP-L08s' 8 m range covers (back and left walls both in range); the current can push it ~0.5 m further up, near the back DYP's 8 m
   speed: 0.5                       # speed along the leg, through the water [m/s]
   accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
   yaw_rate: 45.0                   # turn rate [deg/s]
   yaw_accel: 60.0                  # turn rate ramp [deg/s^2]
   wall_margin: 0.1                 # safety stop: end the run when the robot centre is this close to a wall [m]
   turn_margin: 0.8                 # turn back: cut a leg short (smooth stop, then the next leg) when it would end this close to a wall [m] (0 = off)
-  turn_x_max: 4.0                  # turn back too when an outward leg would end farther than this from the left wall [m], where the side sonars lose it
+  turn_x_max: 6.5                  # turn back too when an outward leg would end farther than this from the left wall [m] (safety: the left sonars reach 8 m)
   pool_width: 15.0                 # pool size across, for the safety stop [m] (match the Gazebo world)
   pool_length: 25.0                # pool size along, for the safety stop [m] (match the Gazebo world)
   mass: 2.9                        # feed-forward robot mass [kg] (match uwr_5sonar.urdf.xacro)
@@ -98,7 +118,9 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   surge_noise_tau: 2.0             # how slowly that forward velocity wanders [s]
   yaw_noise: 20.0                  # disturbance: random water rotation rate, std [deg/s] (0 = off); at 20 the heading wanders ~12 deg std (the sonar ground truth drops out past 12.5 deg, ref_sonar_half_angle)
   yaw_noise_tau: 1.0               # how slowly that rotation wanders [s]
-  pitch_roll_noise: 5.0            # disturbance: random roll and pitch, std of each [deg] (0 = off)
+  pitch_roll_noise: 2.0            # disturbance: random roll and pitch, std of each [deg] (0 = off). Was 5: peaks near 20 deg tilted the
+                                   # sonars onto the floor (a DYP below the floating robot reaches it ~4 m out at 18 deg) and the surface;
+                                   # 2 deg is a calm-pool wobble, and a beam rarely tilts the ~6 deg it takes to see the floor before the wall
   pitch_roll_noise_tau: 1.0        # how slowly the roll and pitch wander [s]
   pitch_roll_stiffness: 2.85       # torque that tilts the robot by 1 rad against its buoyancy [N m] (measured in the sim; match uwr_5sonar.urdf.xacro)
   current_noise: 0.05              # disturbance: random water current, std per pool axis [m/s] (0 = off), zero mean, both ways
@@ -154,14 +176,14 @@ bridge:                            # ROS-Gazebo bridge (parameter_bridge format;
     gz_type_name: gz.msgs.LaserScan
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /sonar/sonar_ref_back
-    gz_topic_name: /sonar/sonar_ref_back
+  - ros_topic_name: /sonar/sonar_ref_front
+    gz_topic_name: /sonar/sonar_ref_front
     ros_type_name: sensor_msgs/msg/LaserScan
     gz_type_name: gz.msgs.LaserScan
     direction: GZ_TO_ROS
 
-  - ros_topic_name: /sonar/sonar_ref_left
-    gz_topic_name: /sonar/sonar_ref_left
+  - ros_topic_name: /sonar/sonar_ref_right
+    gz_topic_name: /sonar/sonar_ref_right
     ros_type_name: sensor_msgs/msg/LaserScan
     gz_type_name: gz.msgs.LaserScan
     direction: GZ_TO_ROS

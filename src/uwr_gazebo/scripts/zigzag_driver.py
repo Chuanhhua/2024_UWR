@@ -44,8 +44,8 @@ wrench; the stack is cleared while the robot is stopped between phases.
 Speed and yaw rate follow ramped profiles, and every leg ends in a smooth stop.
 Start the robot near the left wall. For yaw:=true, start it facing 45 deg: the
 first leg does not stop to turn onto its heading. In still water a leg covers
-speed * (leg_time - speed / accel) (3.0 m with the sim config: 2.8 m across and
-1.0 m up the pool at 20 deg), so its 4 legs go ~4.1 m up the pool.
+speed * (leg_time - speed / accel) (3.46 m with the 5-sonar config: 3.0 m across and
+1.73 m up the pool at 30 deg), so its 4 legs go ~6.9 m up the pool.
 
 The run is signalled on /run_in_progress (std_msgs/Bool, latched): true when it
 starts, false when it ends (legs done, wall stop or Ctrl+C). analyze-ekf

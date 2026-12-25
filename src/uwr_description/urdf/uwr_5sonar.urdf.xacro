@@ -4,7 +4,7 @@
        0.30 m square pointing straight out (front, back, left, right),
        plus one pointing down. All five are DYP-L08 underwater ultrasonic sensors
        (5 - 800 cm, UART or RS485).
-     The reference Ping1Ds face back and left, as on the 7-sonar robot, plus one down. -->
+     The reference Ping1Ds face front and right, plus one down. -->
 <robot name="uwr" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <material name="orange"><color rgba="1.0 0.5 0.1 1"/></material>
   <material name="black"><color rgba="0.1 0.1 0.1 1"/></material>
@@ -86,18 +86,18 @@
     <origin xyz="0 0 ${sonar_z}" rpy="0 ${pi/2} 0"/>
   </xacro:sonar>
 
-  <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one back
-       along -x and one left along y, above the EKF's back and left sonars, and one
+  <!-- reference Ping1Ds (kalman_filter pool_reference), NOT used by the EKF: one front
+       along x and one right along -y, above the EKF's front and right sonars, and one
        down, just in front of the EKF's down sonar. Nearly massless so they do not change
        how the robot floats or moves: assume it is re-ballasted. -->
-  <xacro:sonar name="sonar_ref_back" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+  <xacro:sonar name="sonar_ref_front" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg ref_sonar_noise_std)" mass="0.001" color="green">
-    <origin xyz="${-sonar_h} 0 ${ref_z}" rpy="0 0 ${pi}"/>
+    <origin xyz="${sonar_h} 0 ${ref_z}" rpy="0 0 0"/>
   </xacro:sonar>
 
-  <xacro:sonar name="sonar_ref_left" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
+  <xacro:sonar name="sonar_ref_right" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"
                half_angle="$(arg ref_sonar_half_angle)" noise_std="$(arg ref_sonar_noise_std)" mass="0.001" color="green">
-    <origin xyz="0 ${sonar_h} ${ref_z}" rpy="0 0 ${pi/2}"/>
+    <origin xyz="0 ${-sonar_h} ${ref_z}" rpy="0 0 ${-pi/2}"/>
   </xacro:sonar>
 
   <xacro:sonar name="sonar_ref_down" parent="base_link_gt" max_range="$(arg ref_sonar_max_range)"

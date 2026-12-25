@@ -37,6 +37,20 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 
 
+def echo_params(cfg):
+    """scan_to_range parameters of the config's echo_model section (none without one)."""
+    echo = cfg.get('echo_model')
+    if not echo:
+        return {}
+    params = {'echo_sonars': list(echo['sonars']), 'echo_half_angle': float(cfg['ref_sonar_half_angle'])}
+    for key in ('pool_width', 'pool_length', 'pool_depth'):
+        params[key] = float(echo[key])
+    for key in ('wall_loss', 'floor_loss', 'surface_loss', 'wall_mu', 'floor_mu', 'surface_mu',
+                'noise_frac', 'noise_min', 'sound_speed_error'):
+        params['echo_' + key] = float(echo[key])
+    return params
+
+
 def make_sim(context):
     # The config decides which files and programs to start, so it is read here
     # in Python (a missing name fails with "No such file").
@@ -108,7 +122,9 @@ def make_sim(context):
                                   'sonar_outlier': float(noise['sonar_outlier']),
                                   'sonar_seed': int(seed or noise['sonar_seed']),
                                   # which sonars to convert; without it the converter's default (the 7-sonar robot's)
-                                  **({'sonars': cfg['sonars']} if 'sonars' in cfg else {})}])
+                                  **({'sonars': cfg['sonars']} if 'sonars' in cfg else {}),
+                                  # strongest-echo sonars (echo_model:), with the reference beam width
+                                  **echo_params(cfg)}])
 
     # Gazebo's IMU orientation is exact: each emulator republishes an IMU with the orientation
     # computed from its own gyro and accelerometer, as the real chip does

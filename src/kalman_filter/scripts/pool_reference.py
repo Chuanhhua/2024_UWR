@@ -2,13 +2,14 @@
 """Reference position of the robot from three extra Ping1D sonars, for judging the EKF
 where there is no ground truth (the real pool).
 
-One sonar points back (along the body x axis) and one left (along the body y
-axis). Facing up the pool (90 deg) they measure straight to the bottom wall (y)
-and the left wall (x). The third points down and measures the height (z) from the
+One sonar points along the body x axis and one along the body y axis (by default
+back and left; ref_ox / ref_oy / ref_alpha set the mounts, e.g. front and right).
+Facing up the pool (90 deg) they measure straight to an end wall (y) and a side
+wall (x). The third points down and measures the height (z) from the
 pool floor. The EKF does not use these three sonars, so the reference is
 independent of it.
 
-  in:  ref_range_topics (sensor_msgs/Range)  back sonar, left sonar
+  in:  ref_range_topics (sensor_msgs/Range)  the x-axis sonar, the y-axis sonar
        ref_down_topic   (sensor_msgs/Range)  down sonar
        ref_imu_topic    (sensor_msgs/Imu)    orientation: heading, and tilt for z. The
                                              reference IMU (an Xsens MTi, magnetometer off),
@@ -35,7 +36,13 @@ can be trusted. A reading is dropped when
     heading more than that off 0 / 90 / 180 / 270 deg gives no reference),
   - it disagrees with the recent readings of that sonar (a spurious echo), or
   - the beam's edge may be catching a side wall first: a wide beam far from the
-    wall it faces and close to a side wall hears the side wall.
+    wall it faces and close to a side wall hears the side wall, if the sonar reports the
+    NEAREST echo (side_echo_check, default true). Off for a sonar that reports the
+    strongest echo (the Ping firmware; in the sim, scan_to_range's echo_sonars), where
+    a wall square to the beam outshouts a side wall the beam only grazes.
+
+The outlier tolerance is max(OUTLIER_TOL, ref_outlier_frac * range), so a sonar whose
+noise grows with range (a Ping: 0.5 % of range) is not rejected far from its wall.
 """
 import math
 from collections import deque
@@ -75,11 +82,12 @@ def height(reading, roll, pitch, mount, depth, walls_at, half_angle):
     return reading * math.cos(max(0.0, tilt - half_angle)) - sensor_z - depth
 
 
-def position(psi, readings, mounts, pool, half_angle):
+def position(psi, readings, mounts, pool, half_angle, side_echo_check=True):
     """Pool position (x, y) from the two ranges, or None if they do not give both.
 
     psi: heading [rad]. readings: the two ranges [m]. mounts: (ox, oy, alpha) of
-    each sonar in the body frame. pool: (width, length) [m].
+    each sonar in the body frame. pool: (width, length) [m]. side_echo_check: reject
+    readings a nearer side wall could have given (a nearest-echo sonar).
     """
     c, s = math.cos(psi), math.sin(psi)
     found = {}                       # axis -> (coordinate of the robot, sonar index)
@@ -98,6 +106,8 @@ def position(psi, readings, mounts, pool, half_angle):
         found[axis] = (sensor - off[axis], i)
     if len(found) != 2:
         return None
+    if not side_echo_check:
+        return found[0][0], found[1][0]
 
     # side echoes: the other coordinate says how far each side wall is
     for axis, (_, i) in found.items():
@@ -131,6 +141,8 @@ class PoolReference(Node):
         self.half_angle = self.declare_parameter('ref_beam_half_angle', 0.2182).value  # 12.5 deg, a 25 deg beam
         self.pool = (self.declare_parameter('pool_width', 15.0).value,
                      self.declare_parameter('pool_length', 25.0).value)
+        self.side_echo_check = self.declare_parameter('side_echo_check', True).value
+        self.outlier_frac = self.declare_parameter('ref_outlier_frac', 0.0).value
         self.init_psi = self.declare_parameter('init_psi', math.pi / 2).value
         self.frame = self.declare_parameter('frame_id', 'map').value
 
@@ -166,7 +178,7 @@ class PoolReference(Node):
         t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.recent[i].append(msg.range)
         median = sorted(self.recent[i])[len(self.recent[i]) // 2]
-        if len(self.recent[i]) < 3 or abs(msg.range - median) > OUTLIER_TOL:
+        if len(self.recent[i]) < 3 or abs(msg.range - median) > max(OUTLIER_TOL, self.outlier_frac * median):
             return None
         self.latest[i] = (msg.range, t)
         return t
@@ -183,7 +195,7 @@ class PoolReference(Node):
         if t is None:
             return
         *readings, down = [r if abs(t - stamp) <= MAX_AGE else None for r, stamp in self.latest]
-        xy = position(self.psi, readings, self.mounts, self.pool, self.half_angle)
+        xy = position(self.psi, readings, self.mounts, self.pool, self.half_angle, self.side_echo_check)
         if xy is None:
             return
         out = Odometry()

@@ -13,8 +13,10 @@
 //   ~/map_pose           (nav_msgs/Odometry)          pose + velocity in `map_frame_id` (the pool frame)
 //   ~/odom               (nav_msgs/Odometry)          the same estimate in `odom_frame_id`
 //   ~/sonar_diagnostics  (std_msgs/Float64MultiArray) one message per sonar update, for tuning:
-//                        [sonar, range, predicted, innovation, S, innovation^2/S, used]
-//                        (predicted, innovation and S are from before the update)
+//                        [sonar, range, predicted, innovation, S, innovation^2/S, used, recovered]
+//                        (predicted and innovation are from before the update; S too, except
+//                        on recovery, where it is after the covariance was widened;
+//                        recovered = 1: the reading was applied without the gate, see gate_reset_count)
 //   ~/depth_diagnostics  the same for the down sonar (its sonar field is -1)
 //   TF map_frame_id -> odom_frame_id (static) and
 //      odom_frame_id -> child_frame_id                (if publish_tf)
@@ -537,7 +539,7 @@ private:
       const double y = ekf_.last_innovation(), S = ekf_.last_innovation_var();
       std_msgs::msg::Float64MultiArray sonar_diagnostics;
       sonar_diagnostics.data = {static_cast<double>(sonar_index), range, range - y, y, S, y * y / S,
-                result == SonarResult::Gated ? 0.0 : 1.0};
+                result == SonarResult::Gated ? 0.0 : 1.0, result == SonarResult::Recovered ? 1.0 : 0.0};
       sonar_diagnostics_pub_->publish(sonar_diagnostics);
     }
   }

@@ -49,14 +49,17 @@ Per run (pose metrics, heading included, once per frame; odom ones are named odo
   hdg late        heading RMSE over the last --late s of the window (default 10) [deg]: whether the
                   heading error stays bounded or keeps growing, which the whole-run RMSE averages away
   N sonar       sonar updates the EKF used (/ekf_planar/sonar_diagnostics, used = 1)
+  N recover       recoveries: readings applied without the gate after gate_reset_count rejections
+                  in a row (sonar_diagnostics, recovered = 1); NaN in bags recorded before that field.
+                  A dead-reckoning run (no sonar updates) gets 0
   N imu           IMU samples in the window
   sonar %         N sonar / (N sonar + N imu)
   CE              correction efficiency: mean(RMSE x, RMSE y) / N sonar [m per update], Eq. 9
   bias ax / ay    mean levelled accel x / y over the still start [m/s^2] (the sim's IMU bias)
-Heading against Gazebo, per run when the ground truth is not /pose_gt_sim but the bag has it (the
-sonar ground truth's own heading error, ref hdg, adds to the hdg columns above; this leaves it out;
-the names start with gz_ in the CSVs)
-  hdg RMSE, hdg late   as above, against /pose_gt_sim
+Against Gazebo, per run when the ground truth is not /pose_gt_sim but the bag has it (the sonar
+ground truth's own error, the ref rows, adds to the columns above; this leaves it out, and scores the
+whole window, not only where the sonar ground truth is; the names start with gz_ in the CSVs)
+  RMSE x / y / xy, max x / y, final, hdg RMSE, hdg late, truth %   as above, against /pose_gt_sim
 Reference check, per run with both ground truths (the sonar one scored against Gazebo's,
 over the same window; the names start with ref_ in the CSVs)
   ref RMSE x / y / xy, ref hdg RMSE, ref RMSE z   as above
@@ -137,20 +140,23 @@ METRICS = [
     ('max_x', 'max x', '.3f'), ('max_y', 'max y', '.3f'), ('final', 'final', '.3f'),
     ('rmse_z', 'RMSE z', '.3f'), ('max_z', 'max z', '.3f'),
     ('hdg_rmse', 'hdg RMSE', '.2f'), ('hdg_late', 'hdg late', '.2f'), ('truth_pct', 'truth %', '.0f'),
-    ('n_sonar', 'N sonar', '.0f'), ('n_imu', 'N imu', '.0f'), ('sonar_pct', 'sonar %', '.1f'),
+    ('n_sonar', 'N sonar', '.0f'), ('n_recover', 'N recover', '.0f'), ('n_imu', 'N imu', '.0f'), ('sonar_pct', 'sonar %', '.1f'),
     ('ce', 'CE', '.5f'),
 ]
 # the pose metrics, repeated for the odom frame (keys odom_*)
 POSE_KEYS = ('rmse_x', 'rmse_y', 'rmse_xy', 'var_x', 'var_y', 'max_x', 'max_y', 'final', 'rmse_z', 'max_z',
              'hdg_rmse', 'hdg_late')
 ODOM_METRICS = [('odom_' + k, t, f) for k, t, f in METRICS if k in POSE_KEYS]
-# the heading against Gazebo's pose, when the ground truth is another one (keys gz_*)
-GZ_METRICS = [('gz_hdg_rmse', 'hdg RMSE', '.2f'), ('gz_hdg_late', 'hdg late', '.2f')]
+# the pose against Gazebo's, when the ground truth is another one (keys gz_*)
+GZ_METRICS = [('gz_rmse_x', 'RMSE x', '.3f'), ('gz_rmse_y', 'RMSE y', '.3f'), ('gz_rmse_xy', 'RMSE xy', '.3f'),
+              ('gz_max_x', 'max x', '.3f'), ('gz_max_y', 'max y', '.3f'), ('gz_final', 'final', '.3f'),
+              ('gz_hdg_rmse', 'hdg RMSE', '.2f'), ('gz_hdg_late', 'hdg late', '.2f'), ('gz_truth_pct', 'truth %', '.0f')]
 # the paired comparison: (key, title, format)
 PAIRED_METRICS = [
     ('rmse_x', 'RMSE x', '.3f'), ('rmse_y', 'RMSE y', '.3f'), ('rmse_xy', 'RMSE xy', '.3f'),
     ('final', 'final', '.3f'), ('rmse_z', 'RMSE z', '.3f'),
     ('hdg_rmse', 'hdg RMSE', '.2f'), ('hdg_late', 'hdg late', '.2f'),
+    ('gz_rmse_xy', 'gz RMSE xy', '.3f'), ('gz_final', 'gz final', '.3f'),
     ('gz_hdg_rmse', 'gz hdg RMSE', '.2f'), ('gz_hdg_late', 'gz hdg late', '.2f'),
     ('ref_rmse_xy', 'ref RMSE xy', '.3f'), ('ref_hdg_rmse', 'ref hdg', '.2f'),
 ]
@@ -235,7 +241,8 @@ def read(path):
                     t.transform.translation.x, t.transform.translation.y, yaw(t.transform.rotation),
                     t.transform.translation.z)
         else:
-            diag.append((recv * 1e-9, m.data[0], m.data[6]))  # [sonar, range, predicted, y, S, y^2/S, used]
+            # [sonar, range, predicted, y, S, y^2/S, used, recovered]; older bags have no recovered
+            diag.append((recv * 1e-9, m.data[0], m.data[6], m.data[7] if len(m.data) > 7 else float('nan')))
     map_to_odom = None
     if MAP not in types:  # older bag: /ekf_planar/odom is the map-frame pose
         ekf, odom = odom, []
@@ -251,7 +258,7 @@ def read(path):
             if not truths[current] and truths.get(old):
                 truths[current] = truths[old]
     truths = {t: as_array(truths[t], 6) for t in (SONAR_GT, SIM_GT)}
-    return (as_array(ekf, 9), as_array(odom, 9), truths, as_array(imu, 3), as_array(diag, 3), map_to_odom,
+    return (as_array(ekf, 9), as_array(odom, 9), truths, as_array(imu, 3), as_array(diag, 4), map_to_odom,
             sorted(signals), as_array(clock, 2))
 
 
@@ -424,10 +431,11 @@ def analyse_bag(path, min_moving, split=True):
         if r is None:
             continue
         n_sonar = int((d[:, 2] > 0.5).sum())
+        n_recover = int((d[:, 3] > 0.5).sum()) if len(d) and not np.isnan(d[:, 3]).all() else (0 if not len(d) else float('nan'))
         n_imu = int(((imu[:, 0] >= tm) & (imu[:, 0] <= tend)).sum())
         still = imu[(imu[:, 0] > t0 + 0.5) & (imu[:, 0] < tm - 0.2)]
         r.update(bag=name, seed=seed, run=number, run_s=tend - tm,
-                 n_sonar=n_sonar, n_imu=n_imu,
+                 n_sonar=n_sonar, n_recover=n_recover, n_imu=n_imu,
                  sonar_pct=100.0 * n_sonar / max(n_sonar + n_imu, 1),
                  bias_ax=still[:, 1].mean() if len(still) > 20 else float('nan'),
                  bias_ay=still[:, 2].mean() if len(still) > 20 else float('nan'),
@@ -435,7 +443,7 @@ def analyse_bag(path, min_moving, split=True):
 
         r.update(reference_check(truths[SONAR_GT], truths[SIM_GT], tm, tend))
 
-        # the heading against Gazebo's pose, without the error of the chosen ground truth
+        # the pose against Gazebo's, without the error of the chosen ground truth (and over the whole window)
         gz = None
         if GT != SIM_GT and len(truths[SIM_GT]):
             sim = truths[SIM_GT]
@@ -678,7 +686,7 @@ def analyse(args, parser):
     has_odom = any(r['odom'] for _, r in results)
     has_ref = any(not math.isnan(r['ref_rmse_xy']) for _, r in results)
     has_gz = any(not math.isnan(r['gz_hdg_rmse']) for _, r in results)
-    gz_name = f'heading vs {SIM_GT}'
+    gz_name = f'map frame vs {SIM_GT}'
     tables = ([(f'map frame vs {GT}', METRICS)] + ([(f'odom frame vs {GT}', ODOM_METRICS)] if has_odom else [])
               + ([(gz_name, GZ_METRICS)] if has_gz else [])
               + ([(f'reference check ({SONAR_GT} vs {SIM_GT})', REF_METRICS)] if has_ref else []))
@@ -715,7 +723,8 @@ def analyse(args, parser):
         if has_gz:
             print(f'  {gz_name}:')
             for key, title, fmt in GZ_METRICS:
-                print(f"  {title:<12}{r[key]:>10{fmt}}  deg" + (f', last {LATE:g} s' if key.endswith('late') else ''))
+                unit = 'deg' if 'hdg' in key else '%' if 'pct' in key else 'm'
+                print(f"  {title:<12}{r[key]:>10{fmt}}  {unit}" + (f', last {LATE:g} s' if key.endswith('late') else ''))
         if has_ref:
             print(f'  reference check ({SONAR_GT} vs {SIM_GT}):')
             for key, title, fmt in REF_METRICS:
