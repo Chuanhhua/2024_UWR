@@ -3,9 +3,10 @@
 that differ only in the filter see exactly the same run: the same trajectory, sensor readings,
 dropouts and ground truths.
 
-  pixi run replay-ekf --name ekf --from kf_runs/batch_rosbags/ekf_sim_2026_12_20_18_46_09 -j 4
-  pixi run replay-ekf --name dead_reckoning --from kf_runs/batch_rosbags/ekf_sim_2026_12_20_18_46_09 --dead-reckoning -j 4
-  pixi run replay-ekf --name no_recovery --from kf_runs/batch_rosbags/ekf_sim_2026_12_20_18_46_09 --ekf gate_reset_count:=0
+  pixi run replay-ekf --name ekf --from kf_runs/batch_rosbags/<batch> -j 4
+  pixi run replay-ekf --name 5sonar_imu_only --from kf_runs/batch_rosbags/<batch> --imu-only -j 4
+  pixi run replay-ekf --name no_recovery --from kf_runs/batch_rosbags/<batch> --ekf gate_reset_count:=0
+The EKF launch defaults to the 5-sonar robot; for another batch pass --ekf robot:=<robot>.
 
 Two live batch-sim batches with the same seeds are only nearly paired: the sim is separate
 processes, so message timing differs between launches, and with it which sonar readings drop
@@ -25,7 +26,8 @@ seed in other conditions.
 
   --from DIR     source batch folder (kf_runs/batch_rosbags/<name>_<date>, or a replay folder)
   --ekf ARG      launch argument for ekf_planar_sim.launch.py, e.g. gate_reset_count:=0; repeatable
-  --dead-reckoning  the EKF ignores the horizontal sonars (the same as --ekf use_sonar:=false)
+  --imu-only     the EKF ignores the horizontal sonars (the same as --ekf use_sonar:=false);
+                 --dead-reckoning, its old name, still works
   --rate R       playback speed (default 1, as recorded). Faster is quicker but can drop messages:
                  check N imu / N sonar in runs.csv against a rate 1 replay
   -j, --jobs N   replays at a time, each in its own ROS domain (98, 99, ...)
@@ -164,17 +166,18 @@ def one_replay(source, folder, ekf_args, rate, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--name', required=True, help='name of this condition, e.g. dead_reckoning')
+    parser.add_argument('--name', required=True, help='name of this condition, e.g. 5sonar_imu_only')
     parser.add_argument('--from', dest='source', required=True, metavar='DIR', help='source batch folder')
     parser.add_argument('--ekf', action='append', default=[], metavar='NAME:=VALUE')
-    parser.add_argument('--dead-reckoning', action='store_true',
-                        help='IMU only: the EKF ignores the horizontal sonars (--ekf use_sonar:=false)')
+    parser.add_argument('--imu-only', '--dead-reckoning', dest='imu_only', action='store_true',
+                        help='IMU only: the EKF ignores the horizontal sonars (--ekf use_sonar:=false); '
+                             '--dead-reckoning is its old name')
     parser.add_argument('--rate', type=float, default=1.0, help='playback speed (default 1)')
     parser.add_argument('-j', '--jobs', type=int, default=1, help='replays at the same time (default 1)')
     args = parser.parse_args()
     if not 1 <= args.jobs <= 20:
         parser.error('--jobs must be 1 to 20')
-    if args.dead_reckoning:
+    if args.imu_only:
         args.ekf.append('use_sonar:=false')
 
     # the source bags by seed (the folder each bag is in)

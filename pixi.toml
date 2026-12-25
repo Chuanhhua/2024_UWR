@@ -70,12 +70,12 @@ push-left = { cmd = '''gz topic -t /world/pool/wrench/persistent -m gz.msgs.Enti
 push-right = { cmd = '''gz topic -t /world/pool/wrench/persistent -m gz.msgs.EntityWrench -p 'entity: {name: "uwr::base_link_gt", type: LINK}, wrench: {force: {x: 1.0}}' ''', description = "Push robot to its right (pool +x), 1 N" }
 push-stop = { cmd = '''gz topic -t /world/pool/wrench/clear -m gz.msgs.Entity -p 'name: "uwr::base_link_gt", type: LINK' ''', description = "Remove all pushing forces" }
 # New sim run without restarting: robot back to its spawn pose, EKF reset. pixi run reset-run [config]
-reset-run = { cmd = "python scripts/reset_run.py", description = "Put the sim robot back at its spawn pose and reset the planar EKF (config default gazebo_7sonar)" }
+reset-run = { cmd = "python scripts/reset_run.py", description = "Put the sim robot back at its spawn pose and reset the planar EKF (config default gazebo_5sonar)" }
 # Signal a run by hand (real robot): true on /run_in_progress now, false on Ctrl+C
 mark-run = { cmd = "python scripts/mark_run.py", description = "Mark a run in the bag: starts now, Ctrl+C ends it" }
 # Paper-style EKF error metrics vs sim ground truth, saved in kf_runs/analysis/<date>/: pixi run analyze-ekf [-g LABEL] <bags> [-g LABEL <bags>]
 analyze-ekf = { cmd = "python scripts/analyze_ekf.py", description = "Per-axis RMSE, variance, sonar updates, CE and 95% t-CI of planar EKF sim bags, with CSVs and plots per run" }
 # Many headless sim runs, each with its own seed and bag: pixi run batch-sim --name baseline -n 30
 batch-sim = { cmd = "python scripts/batch_sim.py", description = "Run the zig-zag sim N times with different seeds, one bag per run" }
-# The EKF again on a batch's recorded bags, with other filter settings (paired by seed): pixi run replay-ekf --name dr --from kf_runs/batch_rosbags/<batch> --dead-reckoning
+# The EKF again on a batch's recorded bags, with other filter settings (paired by seed): pixi run replay-ekf --name imu_only --from kf_runs/batch_rosbags/<batch> --imu-only
 replay-ekf = { cmd = "python scripts/replay_ekf.py", description = "Replay a batch's bags through the EKF with other settings, one new bag per run" }

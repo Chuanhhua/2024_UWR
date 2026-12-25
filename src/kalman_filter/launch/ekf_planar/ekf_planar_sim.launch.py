@@ -1,11 +1,11 @@
 """Planar EKF on the Gazebo sim, with uwr_gazebo sim.launch.py config:=gazebo_<robot>:
 
-  ros2 launch kalman_filter ekf_planar_sim.launch.py                          # 7-sonar robot
-  ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=5sonar            # 5-sonar robot (sim config:=gazebo_5sonar)
+  ros2 launch kalman_filter ekf_planar_sim.launch.py                          # 5-sonar robot (sim config:=gazebo_5sonar)
+  ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=7sonar            # 7-sonar robot (sim config:=gazebo_7sonar)
   ros2 launch kalman_filter ekf_planar_sim.launch.py use_no_sideslip:=true    # for a robot that only moves forward (zigzag_driver yaw:=true)
-  ros2 launch kalman_filter ekf_planar_sim.launch.py use_sonar:=false         # IMU dead reckoning, a baseline
+  ros2 launch kalman_filter ekf_planar_sim.launch.py use_sonar:=false         # IMU only, a baseline
 
-robot (default 7sonar): which robot, 7sonar or 5sonar; picks the two settings files below.
+robot (default 5sonar): which robot, 5sonar or 7sonar; picks the two settings files below.
 use_no_sideslip (default false): assume the robot does not move sideways.
 use_sonar (default true): false ignores the horizontal sonars, so the filter only integrates the IMU.
 gate_reset_count (default: the EKF yaml's): rejections in a row before recovery; 0 turns recovery off.
@@ -48,7 +48,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
-ROBOTS = ("7sonar", "5sonar")
+ROBOTS = ("5sonar", "7sonar")
 
 
 def make_nodes(context):
@@ -149,13 +149,13 @@ def generate_launch_description():
         description="true: apply the no-sideslip update; false: skip it, for a robot that strafes")
     sonar_argument = DeclareLaunchArgument(
         "use_sonar", default_value="true",
-        description="false: ignore the horizontal sonars (IMU dead reckoning, a baseline)")
+        description="false: ignore the horizontal sonars (IMU only, a baseline)")
     reset_argument = DeclareLaunchArgument(
         "gate_reset_count", default_value="",
         description="rejected sonar readings in a row before the EKF recovers; 0: never; empty: the EKF yaml's")
     robot_argument = DeclareLaunchArgument(
-        "robot", default_value="7sonar",
-        description="which robot: 7sonar or 5sonar (picks ekf_sim_<robot>.yaml and gazebo_<robot>.yaml)")
+        "robot", default_value="5sonar",
+        description="which robot: 5sonar or 7sonar (picks ekf_sim_<robot>.yaml and gazebo_<robot>.yaml)")
     bag_argument = DeclareLaunchArgument(
         "bag_dir", default_value=os.path.join(os.environ.get("PIXI_PROJECT_ROOT", os.getcwd()), "kf_runs"),
         description="folder the bag is recorded into")

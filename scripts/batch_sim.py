@@ -4,8 +4,7 @@
   pixi run batch-sim --name baseline -n 30 --jobs 2
   pixi run batch-sim --name sideslip -n 30 --ekf use_no_sideslip:=true --driver yaw:=true
   pixi run batch-sim --name no_recovery -n 30 --ekf gate_reset_count:=0
-  pixi run batch-sim --name dead_reckoning -n 30 --dead-reckoning
-  pixi run batch-sim --name five_sonar -n 30 --robot 5sonar
+  pixi run batch-sim --name imu_only -n 30 --imu-only
 
 Every run is a fresh launch: headless Gazebo, the EKF, then the zig-zag driver,
 recorded into its own bag with both ground truths, /pose_gt_sonar (the reference
@@ -14,14 +13,15 @@ outliers, the water disturbances and Gazebo's sensor noise. The same seed in two
 conditions gives both the same disturbances, so they can be compared run by run
 (the timing, and so the exact readings, still differ a little).
 
-  --robot NAME   7sonar (default) or 5sonar: the sim's config:=gazebo_<NAME>, the EKF's robot:=<NAME>
+  --robot NAME   5sonar (default) or 7sonar: the sim's config:=gazebo_<NAME>, the EKF's robot:=<NAME>
                  and the driver's config:=gazebo_<NAME>
   --ekf ARG      launch argument for ekf_planar_sim.launch.py, e.g. use_no_sideslip:=true; repeatable
   --driver ARG   parameter for zigzag_driver, e.g. yaw:=true; repeatable
-  --dead-reckoning  the baseline: the EKF ignores the horizontal sonars and only integrates
-                 the IMU (the same as --ekf use_sonar:=false). Same seeds, so it pairs with
-                 the other conditions run by run (nearly: for conditions that change only
-                 the filter, replay one batch with replay-ekf instead, which pairs exactly)
+  --imu-only     the baseline: the EKF ignores the horizontal sonars and only integrates
+                 the IMU (the same as --ekf use_sonar:=false); --dead-reckoning, its old name,
+                 still works. Same seeds, so it pairs with the other conditions run by run
+                 (nearly: for conditions that change only the filter, replay one batch with
+                 replay-ekf instead, which pairs exactly)
 
 The other settings come from uwr_gazebo config/gazebo_<robot>.yaml and the EKF's
 yaml (ekf_sim_<robot>.yaml). Do not change them (or the code) while a batch, or a set of conditions to
@@ -221,17 +221,18 @@ def main():
     parser.add_argument('--name', required=True, help='name of this condition, e.g. baseline')
     parser.add_argument('-n', '--runs', type=int, default=30, help='number of runs (default 30)')
     parser.add_argument('--first-seed', type=int, default=10, help='seed of the first run (default 10)')
-    parser.add_argument('--robot', choices=('7sonar', '5sonar'), default='7sonar',
-                        help='which robot: the sim, EKF and driver configs (default 7sonar)')
+    parser.add_argument('--robot', choices=('5sonar', '7sonar'), default='5sonar',
+                        help='which robot: the sim, EKF and driver configs (default 5sonar)')
     parser.add_argument('--ekf', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('--driver', action='append', default=[], metavar='NAME:=VALUE')
     parser.add_argument('-j', '--jobs', type=int, default=1, help='sims run at the same time (default 1)')
-    parser.add_argument('--dead-reckoning', action='store_true',
-                        help='IMU only: the EKF ignores the horizontal sonars (--ekf use_sonar:=false)')
+    parser.add_argument('--imu-only', '--dead-reckoning', dest='imu_only', action='store_true',
+                        help='IMU only: the EKF ignores the horizontal sonars (--ekf use_sonar:=false); '
+                             '--dead-reckoning is its old name')
     args = parser.parse_args()
     if not 1 <= args.jobs <= 20:
         parser.error('--jobs must be 1 to 20')
-    if args.dead_reckoning:
+    if args.imu_only:
         args.ekf.append('use_sonar:=false')
 
     batch = os.path.join(ROOT, 'kf_runs', 'batch_rosbags', f"{args.name}_{time.strftime('%Y_%m_%d_%H_%M_%S')}")

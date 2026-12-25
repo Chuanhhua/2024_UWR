@@ -3,7 +3,7 @@
   /pose_gt_sonar  the sonar ground truth: pool_reference, from three extra sonars the EKF does
                   not use; the one the real pool has (default)
   /pose_gt_sim    Gazebo's true pose (sim only)
-Which one: truth_topic in the EKF yaml (--params, default ekf_sim_7sonar.yaml), or --truth-topic.
+Which one: truth_topic in the EKF yaml (--params, default ekf_sim_5sonar.yaml), or --truth-topic.
 Bags with both also get a reference check: the sonar ground truth scored against Gazebo's, to
 show how far it can be trusted where Gazebo's is not there (the real pool).
 Older bags: /pose_ref is read as /pose_gt_sonar, and /pose_topic_gt as whichever it held.
@@ -115,7 +115,7 @@ SONAR_GT, SIM_GT = '/pose_gt_sonar', '/pose_gt_sim'
 OLD_GT, OLD_REF = '/pose_topic_gt', '/pose_ref'  # older bags: either truth, and the sonar one
 GT = SONAR_GT  # the ground truth scored against; set from --params / --truth-topic in main()
 ROOT = os.environ.get('PIXI_PROJECT_ROOT', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PARAMS = os.path.join(ROOT, 'src', 'kalman_filter', 'config', 'ekf_planar', 'ekf_sim_7sonar.yaml')
+PARAMS = os.path.join(ROOT, 'src', 'kalman_filter', 'config', 'ekf_planar', 'ekf_sim_5sonar.yaml')
 TF_STATIC = '/tf_static'
 RUN = '/run_in_progress'
 DIAG = ('/ekf_planar/sonar_diagnostics', '/ekf_planar/sonar_diag')  # current name, and the name in older bags
@@ -641,7 +641,7 @@ def main():
                         help=f'bags without {RUN} only: do not split them into runs')
     parser.add_argument('--params', default=PARAMS, metavar='YAML',
                         help='EKF parameters yaml whose truth_topic picks the ground truth '
-                             '(default: ekf_sim_7sonar.yaml)')
+                             '(default: ekf_sim_5sonar.yaml)')
     parser.add_argument('--truth-topic', metavar='TOPIC',
                         help=f'ground truth to score against, instead of the yaml\'s: {SONAR_GT} or {SIM_GT}')
     parser.add_argument('--late', type=float, default=LATE, metavar='S',

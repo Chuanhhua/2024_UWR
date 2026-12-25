@@ -2,8 +2,8 @@
 converter, sensor noise, where it spawns and the ROS-Gazebo bridge topics come
 from a config in uwr_gazebo/config/, picked by name (without .yaml):
 
+  ros2 launch uwr_gazebo sim.launch.py                         # 5-sonar robot, zig-zag start (gazebo_5sonar)
   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_7sonar   # 7-sonar robot, zig-zag start
-  ros2 launch uwr_gazebo sim.launch.py config:=gazebo_5sonar   # 5-sonar robot, zig-zag start
   ros2 launch uwr_gazebo sim.launch.py config:=gazebo_3sonar   # 3-sonar robot, pool centre
 
   gui:=false   run Gazebo without its window (the sonars still work), for
@@ -12,10 +12,10 @@ from a config in uwr_gazebo/config/, picked by name (without .yaml):
                (instead of the config's sonar_seed) and Gazebo's sensor noise (otherwise
                different every launch). The water disturbances are zigzag_driver's own seed
 
-Default: gazebo_7sonar. The planar EKF reads its start pose and sonar range from
+Default: gazebo_5sonar. The planar EKF reads its start pose and sonar range from
 the same config, picked by its robot argument:
-  ros2 launch kalman_filter ekf_planar_sim.launch.py                 # gazebo_7sonar
-  ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=5sonar   # gazebo_5sonar
+  ros2 launch kalman_filter ekf_planar_sim.launch.py                 # gazebo_5sonar
+  ros2 launch kalman_filter ekf_planar_sim.launch.py robot:=7sonar   # gazebo_7sonar
 
 Starts: Gazebo with the pool, robot_state_publisher, the robot spawn, the
 ROS-Gazebo bridge, the sonar converter, the config's IMU emulators (imu_emulators:
@@ -131,9 +131,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('gui', default_value='true',
                               description='false: run Gazebo without its window (much less CPU)'),
-        DeclareLaunchArgument('config', default_value='gazebo_7sonar',
+        DeclareLaunchArgument('config', default_value='gazebo_5sonar',
                               description='sim config name in uwr_gazebo/config/ '
-                                          '(without .yaml), e.g. gazebo_7sonar, gazebo_5sonar or gazebo_3sonar'),
+                                          '(without .yaml), e.g. gazebo_5sonar, gazebo_7sonar or gazebo_3sonar'),
         DeclareLaunchArgument('seed', default_value='',
                               description="seed for the sonar faults and Gazebo's sensor noise; default: "
                                           "the config's sonar_seed, and Gazebo unseeded"),
