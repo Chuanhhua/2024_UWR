@@ -59,7 +59,7 @@ Per run (pose metrics, heading included, once per frame; odom ones are named odo
 Against Gazebo, per run when the ground truth is not /pose_gt_sim but the bag has it (the sonar
 ground truth's own error, the ref rows, adds to the columns above; this leaves it out, and scores the
 whole window, not only where the sonar ground truth is; the names start with gz_ in the CSVs)
-  RMSE x / y / xy, max x / y, final, hdg RMSE, hdg late, truth %   as above, against /pose_gt_sim
+  RMSE x / y / xy, max x / y, final, RMSE z, max z, hdg RMSE, hdg late, truth %   as above, against /pose_gt_sim
 Reference check, per run with both ground truths (the sonar one scored against Gazebo's,
 over the same window; the names start with ref_ in the CSVs)
   ref RMSE x / y / xy, ref hdg RMSE, ref RMSE z   as above
@@ -150,13 +150,14 @@ ODOM_METRICS = [('odom_' + k, t, f) for k, t, f in METRICS if k in POSE_KEYS]
 # the pose against Gazebo's, when the ground truth is another one (keys gz_*)
 GZ_METRICS = [('gz_rmse_x', 'RMSE x', '.3f'), ('gz_rmse_y', 'RMSE y', '.3f'), ('gz_rmse_xy', 'RMSE xy', '.3f'),
               ('gz_max_x', 'max x', '.3f'), ('gz_max_y', 'max y', '.3f'), ('gz_final', 'final', '.3f'),
+              ('gz_rmse_z', 'RMSE z', '.3f'), ('gz_max_z', 'max z', '.3f'),
               ('gz_hdg_rmse', 'hdg RMSE', '.2f'), ('gz_hdg_late', 'hdg late', '.2f'), ('gz_truth_pct', 'truth %', '.0f')]
 # the paired comparison: (key, title, format)
 PAIRED_METRICS = [
     ('rmse_x', 'RMSE x', '.3f'), ('rmse_y', 'RMSE y', '.3f'), ('rmse_xy', 'RMSE xy', '.3f'),
     ('final', 'final', '.3f'), ('rmse_z', 'RMSE z', '.3f'),
     ('hdg_rmse', 'hdg RMSE', '.2f'), ('hdg_late', 'hdg late', '.2f'),
-    ('gz_rmse_xy', 'gz RMSE xy', '.3f'), ('gz_final', 'gz final', '.3f'),
+    ('gz_rmse_xy', 'gz RMSE xy', '.3f'), ('gz_final', 'gz final', '.3f'), ('gz_rmse_z', 'gz RMSE z', '.3f'),
     ('gz_hdg_rmse', 'gz hdg RMSE', '.2f'), ('gz_hdg_late', 'gz hdg late', '.2f'),
     ('ref_rmse_xy', 'ref RMSE xy', '.3f'), ('ref_hdg_rmse', 'ref hdg', '.2f'),
 ]

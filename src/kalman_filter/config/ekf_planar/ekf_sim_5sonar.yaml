@@ -41,7 +41,7 @@
 
     min_range: 0.05                  # shortest range the sonar can measure [m]; closer predictions are skipped (DYP-L08 blind zone, as in uwr_5sonar.urdf.xacro)
     sonar_sigma: 0.05                # sonar range error, std [m]: not just the sensor noise (the sim adds 2 cm: DYP-L08, uwr_gazebo config/gazebo_5sonar.yaml sonar_std) but the model error too (cone edge, heading wobble, beam rays). At 0.01 the gate rejected 3-5 cm disagreements, locked out the only y sonar and the EKF diverged
-    sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption); at least the sim's sway_noise and current_noise combined (sqrt(0.05^2 + 0.05^2) = 0.071 with uwr_gazebo config/gazebo_5sonar.yaml), or the EKF over-trusts it and loses its heading
+    sideslip_sigma: 0.08             # sideways body velocity the robot can have, std [m/s] (no-sideslip assumption); at least the sim's sway_noise and current_noise combined (sqrt(0.05^2 + 0.02^2) = 0.054 with uwr_gazebo config/gazebo_5sonar.yaml), or the EKF over-trusts it and loses its heading
     max_incidence: 0.873             # most oblique beam-to-wall angle still trusted [rad] (0.873 = 50 deg)
 
     # ---- noise the EKF assumes ----

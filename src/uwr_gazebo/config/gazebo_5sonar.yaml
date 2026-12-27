@@ -42,7 +42,7 @@ echo_model:                        # scan_to_range reports the STRONGEST echo of
 
 spawn:                             # spawn pose (map = pool frame, origin at the left / bottom wall corner); also the EKF's start pose.
                                    # From the zig-zag start the front and right reference sonars face walls 18-24.5 m and 11-14 m away
-  x: 1.0                           # across the pool, from the left wall [m] (the zig-zag start; at 0.5 the current and sway pushed the robot to 0.15 m from the wall, where the side sonars fail)
+  x: 2.0                           # across the pool, from the left wall [m] (the zig-zag start; was 1.0: near the left wall the back sonar's beam edge hit it at ~60 deg (too oblique for the EKF) instead of the back wall; at 0.5 the current and sway pushed the robot to 0.15 m from the wall, where the side sonars fail)
   y: 0.5                           # along the pool, from the bottom wall [m]
   # yaw: 0.7853981633974483          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
   yaw: 1.5707963267948966          # heading [rad]: 0 = facing the right wall (+x), pi/2 = up the pool (+y)
@@ -96,8 +96,8 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
   leg_time: 9.42                   # duration of each leg, ramps included [s]; still water: speed * (leg_time - speed / accel) = 3.46 m
   leg_angle: 30.0                  # direction of the legs from the pool x axis (across the pool) [deg]: out at this, back at 180 - this. Each leg moves the robot
                                    # leg * cos(leg_angle) across and leg * sin(leg_angle) up the pool: 3.46 m legs at 30 deg go 3.0 m across and 1.73 m up,
-                                   # so from the (1.0, 0.5) start the 4 legs span x 1.0 - 4.0 m and end ~7.4 m up, inside the 8 x 8 m corner that the
-                                   # DYP-L08s' 8 m range covers (back and left walls both in range); the current can push it ~0.5 m further up, near the back DYP's 8 m
+                                   # so from the (2.0, 0.5) start the 4 legs span x 2.0 - 5.0 m and end ~7.4 m up (the current and sway move it ~1 m more across), within the
+                                   # 8 m that the DYP-L08s' range covers to the back and left walls; the current can push it ~0.2 m further up, near the back DYP's 8 m
   speed: 0.5                       # speed along the leg, through the water [m/s]
   accel: 0.2                       # acceleration and deceleration along the leg [m/s^2]
   yaw_rate: 45.0                   # turn rate [deg/s]
@@ -123,7 +123,7 @@ zigzag_driver:                     # the zig-zag run (zigzag_driver reads this; 
                                    # 2 deg is a calm-pool wobble, and a beam rarely tilts the ~6 deg it takes to see the floor before the wall
   pitch_roll_noise_tau: 1.0        # how slowly the roll and pitch wander [s]
   pitch_roll_stiffness: 2.85       # torque that tilts the robot by 1 rad against its buoyancy [N m] (measured in the sim; match uwr_5sonar.urdf.xacro)
-  current_noise: 0.05              # disturbance: random water current, std per pool axis [m/s] (0 = off), zero mean, both ways
+  current_noise: 0.02              # disturbance: random water current, std per pool axis [m/s] (0 = off), zero mean, both ways; ~ an indoor pool's filtration flow (was 0.05: too strong)
   current_noise_tau: 20.0          # how slowly the current wanders [s] (much slower than the sway noise)
   seed: 0                          # random seed for sway_noise, surge_noise, yaw_noise, pitch_roll_noise and current_noise, so a noisy run can be repeated
 

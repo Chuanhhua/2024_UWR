@@ -75,3 +75,5 @@ kf_runs/
 
 .cache/
 .clang*
+# Paper drafts (kept out of the repo)
+/paper/
