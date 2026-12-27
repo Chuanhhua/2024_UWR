@@ -9,6 +9,7 @@ robot (default 5sonar): which robot, 5sonar or 7sonar; picks the two settings fi
 use_no_sideslip (default false): assume the robot does not move sideways.
 use_sonar (default true): false ignores the horizontal sonars, so the filter only integrates the IMU.
 gate_reset_count (default: the EKF yaml's): rejections in a row before recovery; 0 turns recovery off.
+sonar_heading (default: the EKF yaml's): false, the sonar updates leave heading and gyro bias alone.
 bag_dir (default kf_runs): folder the bag is recorded into.
 reference (default true): false does not start pool_reference, for replaying a bag that has
   /pose_gt_sonar already (scripts/replay_ekf.py)
@@ -92,6 +93,9 @@ def make_nodes(context):
     reset_count = LaunchConfiguration("gate_reset_count").perform(context)
     if reset_count:                      # empty: keep the EKF yaml's
         overrides["gate_reset_count"] = int(reset_count)
+    sonar_heading = LaunchConfiguration("sonar_heading").perform(context)
+    if sonar_heading:                    # empty: keep the EKF yaml's
+        overrides["sonar_heading"] = sonar_heading.lower() == "true"
 
     ekf_planar_node = Node(
         package="kalman_filter",
@@ -153,6 +157,9 @@ def generate_launch_description():
     reset_argument = DeclareLaunchArgument(
         "gate_reset_count", default_value="",
         description="rejected sonar readings in a row before the EKF recovers; 0: never; empty: the EKF yaml's")
+    heading_argument = DeclareLaunchArgument(
+        "sonar_heading", default_value="",
+        description="false: the sonar updates do not correct heading and gyro bias; empty: the EKF yaml's")
     robot_argument = DeclareLaunchArgument(
         "robot", default_value="5sonar",
         description="which robot: 5sonar or 7sonar (picks ekf_sim_<robot>.yaml and gazebo_<robot>.yaml)")
@@ -162,5 +169,5 @@ def generate_launch_description():
     reference_argument = DeclareLaunchArgument(
         "reference", default_value="true",
         description="false: do not start pool_reference (replaying a bag that has /pose_gt_sonar)")
-    return LaunchDescription([robot_argument, argument, sonar_argument, reset_argument, bag_argument,
+    return LaunchDescription([robot_argument, argument, sonar_argument, reset_argument, heading_argument, bag_argument,
                               reference_argument, OpaqueFunction(function=make_nodes), recorder])

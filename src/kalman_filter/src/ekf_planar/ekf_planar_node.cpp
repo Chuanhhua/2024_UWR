@@ -298,6 +298,7 @@ private:
     params.reset_pos_sigma = declare_parameter("reset_pos_sigma", params.reset_pos_sigma);
     params.reset_psi_sigma = declare_parameter("reset_psi_sigma", params.reset_psi_sigma);
     params.reset_vel_sigma = declare_parameter("reset_vel_sigma", params.reset_vel_sigma);
+    params.sonar_heading = declare_parameter("sonar_heading", params.sonar_heading);
     params.accel_sigma = declare_parameter("accel_sigma", params.accel_sigma);
     params.gyro_sigma = declare_parameter("gyro_sigma", params.gyro_sigma);
     params.gyro_bias_walk = declare_parameter("gyro_bias_walk", params.gyro_bias_walk);

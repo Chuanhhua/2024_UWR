@@ -641,3 +641,37 @@ TEST(EkfPlanarZigzag, WideBeam)
     EXPECT_LT(r.final_y_err, 0.15);
 }
 }  // namespace
+
+// ------------------------------------------------------------ sonar_heading
+// An oblique sonar's range depends on heading, so a full update corrects heading; with
+// sonar_heading false (a consider update) heading and gyro bias stay put, position still moves.
+TEST(EkfPlanarSonarHeading, ConsiderUpdateLeavesHeadingAlone)
+{
+    for (bool sonar_heading : {true, false})
+    {
+        EkfPlanar::Params p = pool_params();
+        p.sonar_heading = sonar_heading;
+        EkfPlanar ekf(p);
+        const EkfPlanar::State x0 = make_state(1.0, 5.0, 45 * kDeg, 0.0, 0.0, 0.001);
+        EkfPlanar::Cov P0 = EkfPlanar::Cov::Identity() * 1e-4;
+        P0(EkfPlanar::PX, EkfPlanar::PX) = P0(EkfPlanar::PY, EkfPlanar::PY) = 0.01;
+        P0(EkfPlanar::PSI, EkfPlanar::PSI) = std::pow(5 * kDeg, 2);
+        P0(EkfPlanar::PSI, EkfPlanar::BG) = P0(EkfPlanar::BG, EkfPlanar::PSI) = 1e-5;  // heading and bias correlated
+        ekf.init(x0, P0);
+        double h;
+        ASSERT_EQ(ekf.sonar_model(x0, BACK, h), EkfPlanar::SonarResult::Used);  // the back sonar hits the left wall at 45 deg
+        ASSERT_EQ(ekf.update_sonar(BACK, h + 0.1), EkfPlanar::SonarResult::Used);
+        const EkfPlanar::State &x = ekf.state();
+        EXPECT_GT(std::abs(x(EkfPlanar::PX) - x0(EkfPlanar::PX)), 1e-3) << "sonar_heading " << sonar_heading;
+        if (sonar_heading)
+        {
+            EXPECT_GT(std::abs(x(EkfPlanar::PSI) - x0(EkfPlanar::PSI)), 1e-4);
+        }
+        else
+        {
+            EXPECT_DOUBLE_EQ(x(EkfPlanar::PSI), x0(EkfPlanar::PSI));
+            EXPECT_DOUBLE_EQ(x(EkfPlanar::BG), x0(EkfPlanar::BG));
+            EXPECT_NEAR(ekf.cov()(EkfPlanar::PSI, EkfPlanar::PSI), P0(EkfPlanar::PSI, EkfPlanar::PSI), 1e-12);
+        }
+    }
+}

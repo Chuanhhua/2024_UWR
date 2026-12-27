@@ -112,6 +112,13 @@ public:
     double reset_psi_sigma = 0.087; // [rad] added to heading (5 deg)
     double reset_vel_sigma = 0.1;   // [m/s] added to velocity, towards the wall
 
+    // true: a horizontal sonar update corrects every state, heading and gyro bias included
+    // (through the heading term of H and their correlation with position). false: a Schmidt
+    // "consider" update: S still includes the heading uncertainty, but the gain on heading and
+    // gyro bias is 0, so the sonars correct position and velocity only and heading is the
+    // integrated, bias-corrected gyro; recovery then leaves the heading variance alone.
+    bool sonar_heading = true;
+
     double accel_sigma = 0.05;    // [m/s^2] accelerometer noise (also covers small biases)
     double gyro_sigma = 0.005;    // [rad/s] gyro noise
     double gyro_bias_walk = 1e-4; // [rad/s/sqrt(s)] how fast the gyro bias may wander
@@ -199,13 +206,16 @@ private:
   // Returns false (and changes nothing) if the innovation fails the chi-square gate.
   void keep_in_pool(); // pz between the floor and just above the surface
 
-  bool scalar_update(double innovation, const Row &H, double R, double gate_chi2);
+  // correct_heading false: no correction of heading and gyro bias (their gain is set to 0;
+  // the Joseph form keeps P right for that gain)
+  bool scalar_update(double innovation, const Row &H, double R, double gate_chi2, bool correct_heading = true);
 
   // Gated range update with the lost-filter recovery. gated: this sonar's run of rejected
   // readings, each as `agreement`, the value that has to agree between them for recovery.
   // inflation: added to P when it recovers.
+  // correct_heading: as in scalar_update.
   SonarResult range_update(std::deque<double> &gated, double agreement, double innovation, const Row &H,
-                           double R, const Cov &inflation);
+                           double R, const Cov &inflation, bool correct_heading = true);
 
   // Process noise Q over dt for the given acceleration and turn-rate stds.
   Cov process_noise(double dt, double accel_sigma, double yaw_rate_sigma) const;

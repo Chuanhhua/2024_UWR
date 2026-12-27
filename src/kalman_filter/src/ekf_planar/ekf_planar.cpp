@@ -352,16 +352,19 @@ EkfPlanar::SonarResult EkfPlanar::update_sonar(int sonar, double range)
   Cov inflation = Cov::Zero();
   inflation.block<2, 2>(PX, PX) = pos_var * along; // PX, PY and VX, VY are neighbours in the state
   inflation.block<2, 2>(VX, VX) = vel_var * along;
-  inflation(PSI, PSI) = ekf_params_.reset_psi_sigma * ekf_params_.reset_psi_sigma;
+  if (ekf_params_.sonar_heading)
+  {
+    inflation(PSI, PSI) = ekf_params_.reset_psi_sigma * ekf_params_.reset_psi_sigma;
+  } // else: nothing here could shrink it again
   const double R = ekf_params_.sonar_sigma * ekf_params_.sonar_sigma; // measurement noise variance
-  return range_update(gated_innovations_[sonar], range - h, range - h, H, R, inflation);
+  return range_update(gated_innovations_[sonar], range - h, range - h, H, R, inflation, ekf_params_.sonar_heading);
 }
 
 EkfPlanar::SonarResult EkfPlanar::range_update(std::deque<double> &streak, double agreement,
                                                double innovation, const Row &H, double R,
-                                               const Cov &inflation)
+                                               const Cov &inflation, bool correct_heading)
 {
-  if (scalar_update(innovation, H, R, ekf_params_.gate_chi2))
+  if (scalar_update(innovation, H, R, ekf_params_.gate_chi2, correct_heading))
   {
     streak.clear(); // accepted: the run of rejections is over
     return SonarResult::Used;
@@ -423,7 +426,7 @@ EkfPlanar::SonarResult EkfPlanar::range_update(std::deque<double> &streak, doubl
 
   // apply this reading with no gate (infinite threshold); with P now large the gain is ~1, so the
   // estimate moves most of the way to what the sonar says
-  scalar_update(innovation, H, R, std::numeric_limits<double>::infinity());
+  scalar_update(innovation, H, R, std::numeric_limits<double>::infinity(), correct_heading);
 
   return SonarResult::Recovered;
 }
@@ -530,7 +533,7 @@ void EkfPlanar::update_no_sideslip()
 
 // ----- update core -----
 
-bool EkfPlanar::scalar_update(double innovation, const Row &H, double R, double gate_chi2)
+bool EkfPlanar::scalar_update(double innovation, const Row &H, double R, double gate_chi2, bool correct_heading)
 {
   const double S = (H * P_ * H.transpose())(0, 0) + R; // S is the variance expected for the innovation
   last_y_ = innovation;                                // saved for diagnostics or logging
@@ -545,7 +548,12 @@ bool EkfPlanar::scalar_update(double innovation, const Row &H, double R, double 
     return false;
   }
 
-  const State K = P_ * H.transpose() / S; // Kalman gain
+  State K = P_ * H.transpose() / S; // Kalman gain
+  if (!correct_heading)
+  {
+    K(PSI) = 0.0; // consider update: heading and gyro bias are not corrected
+    K(BG) = 0.0;
+  }
   x_ += K * innovation;                   // Applies the correction
   x_(PSI) = wrap_angle(x_(PSI));          // keep heading in [−π, π]
 
